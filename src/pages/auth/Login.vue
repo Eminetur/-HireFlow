@@ -142,6 +142,3 @@ const submit = () => {
     </div>
   </div>
 </template>
-EOF
-
-corepack yarn build:ci
