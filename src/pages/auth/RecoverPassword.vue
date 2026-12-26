@@ -25,16 +25,26 @@ const submit = () => {
         </div>
         <h1 class="mt-5 text-3xl font-bold">Şifrenizi mi unuttunuz?</h1>
         <p class="mt-3 text-sm leading-6 text-secondary">
-          Hesabınıza bağlı e-posta adresini girin. Şifre yenileme süreci hakkında bilgilendirme ekranına yönlendirileceksiniz.
+          Hesabınıza bağlı e-posta adresini girin. Şifre yenileme süreci hakkında bilgilendirme ekranına
+          yönlendirileceksiniz.
         </p>
       </div>
 
       <VaForm ref="form" class="space-y-5" @submit.prevent="submit">
-        <VaInput v-model="email" label="E-posta adresi" placeholder="ornek@sirket.com" type="email" :rules="[validators.required, validators.email]" />
+        <VaInput
+          v-model="email"
+          label="E-posta adresi"
+          placeholder="ornek@sirket.com"
+          type="email"
+          :rules="[validators.required, validators.email]"
+        />
         <VaButton type="submit" block size="large">Devam Et</VaButton>
       </VaForm>
 
-      <RouterLink :to="{ name: 'login' }" class="mt-6 flex items-center justify-center gap-2 text-sm font-semibold text-primary">
+      <RouterLink
+        :to="{ name: 'login' }"
+        class="mt-6 flex items-center justify-center gap-2 text-sm font-semibold text-primary"
+      >
         <VaIcon name="mso-arrow-back" />
         Giriş ekranına dön
       </RouterLink>

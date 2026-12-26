@@ -26,9 +26,7 @@
     <section class="flex flex-col gap-4 rounded-lg bg-backgroundSecondary p-5">
       <div>
         <h3 class="text-lg font-semibold">Bildirimler</h3>
-        <p class="text-sm text-gray-500">
-          Bildirim tercihlerini görüntüle ve düzenle.
-        </p>
+        <p class="text-sm text-gray-500">Bildirim tercihlerini görüntüle ve düzenle.</p>
       </div>
       <Notifications />
     </section>

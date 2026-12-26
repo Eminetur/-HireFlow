@@ -1,6 +1,3 @@
-cd ~/Desktop/projelerim/HireFlow
-
-cat > src/pages/auth/Login.vue <<'EOF'
 <script lang="ts" setup>
 import { reactive } from 'vue'
 import { useRouter } from 'vue-router'
@@ -32,13 +29,10 @@ const submit = () => {
 <template>
   <div class="mx-auto flex min-h-[75vh] w-full max-w-5xl items-center justify-center">
     <div class="grid w-full overflow-hidden rounded-2xl bg-backgroundSecondary shadow-lg md:grid-cols-2">
-
       <div class="hidden flex-col justify-between bg-primary p-10 text-white md:flex">
         <div>
           <div class="flex items-center gap-3">
-            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-white/20 text-2xl font-bold">
-              H
-            </div>
+            <div class="flex h-12 w-12 items-center justify-center rounded-xl bg-white/20 text-2xl font-bold">H</div>
             <span class="text-2xl font-bold">HireFlow</span>
           </div>
 
@@ -49,9 +43,8 @@ const submit = () => {
               buluşturun.
             </h1>
             <p class="mt-6 max-w-sm leading-7 text-white/80">
-              İşe alım süreçlerinizi tek platformdan yönetin.
-              Adayları takip edin, mülakatları planlayın ve
-              ekibinizle birlikte daha iyi kararlar alın.
+              İşe alım süreçlerinizi tek platformdan yönetin. Adayları takip edin, mülakatları planlayın ve ekibinizle
+              birlikte daha iyi kararlar alın.
             </p>
           </div>
         </div>
@@ -73,13 +66,9 @@ const submit = () => {
         </div>
 
         <div class="mb-8">
-          <p class="text-sm font-semibold uppercase tracking-wider text-primary">
-            Hoş geldiniz
-          </p>
+          <p class="text-sm font-semibold uppercase tracking-wider text-primary">Hoş geldiniz</p>
           <h2 class="mt-2 text-3xl font-bold">Hesabınıza giriş yapın</h2>
-          <p class="mt-3 text-sm leading-6 text-secondary">
-            Devam etmek için hesap bilgilerinizi girin.
-          </p>
+          <p class="mt-3 text-sm leading-6 text-secondary">Devam etmek için hesap bilgilerinizi girin.</p>
         </div>
 
         <VaForm ref="form" class="space-y-5" @submit.prevent="submit">
@@ -121,10 +110,7 @@ const submit = () => {
 
           <div class="flex flex-wrap items-center justify-between gap-3">
             <VaCheckbox v-model="formData.keepLoggedIn" label="Beni hatırla" />
-            <RouterLink
-              :to="{ name: 'recover-password' }"
-              class="text-sm font-semibold text-primary hover:underline"
-            >
+            <RouterLink :to="{ name: 'recover-password' }" class="text-sm font-semibold text-primary hover:underline">
               Şifremi unuttum
             </RouterLink>
           </div>
@@ -135,9 +121,7 @@ const submit = () => {
           </VaButton>
         </VaForm>
 
-        <p class="mt-8 text-center text-xs text-secondary">
-          HireFlow · İşe alım süreçlerinizin yeni merkezi
-        </p>
+        <p class="mt-8 text-center text-xs text-secondary">HireFlow · İşe alım süreçlerinizin yeni merkezi</p>
       </div>
     </div>
   </div>

@@ -13,22 +13,25 @@
       <p class="mt-1 text-sm text-secondary">Smart Recruitment & Applicant Tracking System</p>
 
       <p class="mt-6 leading-7 text-secondary">
-        HireFlow, şirketlerin işe alım süreçlerini tek bir platform üzerinden
-        yönetmesini sağlayan akıllı aday takip sistemidir. İş ilanlarından
-        aday değerlendirmelerine, mülakat planlamasından işe alım raporlarına
-        kadar tüm süreci kolaylaştırmak için tasarlanmıştır.
+        HireFlow, şirketlerin işe alım süreçlerini tek bir platform üzerinden yönetmesini sağlayan akıllı aday takip
+        sistemidir. İş ilanlarından aday değerlendirmelerine, mülakat planlamasından işe alım raporlarına kadar tüm
+        süreci kolaylaştırmak için tasarlanmıştır.
       </p>
     </div>
 
     <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div v-for="item in [
-        { icon: 'work', title: 'İş İlanları', text: 'Pozisyonları ve açık iş ilanlarını yönetin.' },
-        { icon: 'groups', title: 'Aday Yönetimi', text: 'Aday profillerini ve başvuruları takip edin.' },
-        { icon: 'event', title: 'Mülakat Planlama', text: 'Mülakatları ve görüşme takvimini düzenleyin.' },
-        { icon: 'analytics', title: 'Raporlama', text: 'İşe alım performansını analiz edin.' },
-        { icon: 'fact_check', title: 'Değerlendirme', text: 'Adayları ölçütlere göre değerlendirin.' },
-        { icon: 'security', title: 'Erişim Yönetimi', text: 'Ekip ve yetki süreçlerini yönetin.' },
-      ]" :key="item.title" class="rounded-xl bg-backgroundSecondary p-5">
+      <div
+        v-for="item in [
+          { icon: 'work', title: 'İş İlanları', text: 'Pozisyonları ve açık iş ilanlarını yönetin.' },
+          { icon: 'groups', title: 'Aday Yönetimi', text: 'Aday profillerini ve başvuruları takip edin.' },
+          { icon: 'event', title: 'Mülakat Planlama', text: 'Mülakatları ve görüşme takvimini düzenleyin.' },
+          { icon: 'analytics', title: 'Raporlama', text: 'İşe alım performansını analiz edin.' },
+          { icon: 'fact_check', title: 'Değerlendirme', text: 'Adayları ölçütlere göre değerlendirin.' },
+          { icon: 'security', title: 'Erişim Yönetimi', text: 'Ekip ve yetki süreçlerini yönetin.' },
+        ]"
+        :key="item.title"
+        class="rounded-xl bg-backgroundSecondary p-5"
+      >
         <VaIcon :name="`mso-${item.icon}`" size="28px" color="primary" />
         <h3 class="mt-3 font-semibold">{{ item.title }}</h3>
         <p class="mt-2 text-sm text-secondary">{{ item.text }}</p>
