@@ -35,7 +35,11 @@ const pages = [
   { path: '/candidates', name: 'candidates' },
   { path: '/applications', name: 'applications' },
   { path: '/interviews', name: 'interviews' },
+  { path: '/evaluations', name: 'evaluations' },
+  { path: '/departments', name: 'departments' },
+  { path: '/team', name: 'team' },
   { path: '/reports', name: 'reports' },
+  { path: '/settings', name: 'settings' },
 ]
 
 const browser = await chromium.launch({ headless: true })

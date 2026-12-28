@@ -22,6 +22,16 @@ Built with **Vue 3, TypeScript, FastAPI, and PostgreSQL**, HireFlow demonstrates
 |---|---|
 | ![Applications](docs/screenshots/applications.png) | ![Interviews](docs/screenshots/interviews.png) |
 
+| Evaluations | Departments |
+|---|---|
+| ![Evaluations](docs/screenshots/evaluations.png) | ![Departments](docs/screenshots/departments.png) |
+
+### Team & Administration
+
+| Team Management | Settings |
+|---|---|
+| ![Team Management](docs/screenshots/team.png) | ![Settings](docs/screenshots/settings.png) |
+
 ### Recruitment Analytics
 
 ![Recruitment Reports](docs/screenshots/reports.png)
