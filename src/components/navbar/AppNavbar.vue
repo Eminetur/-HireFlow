@@ -11,7 +11,7 @@
             @click="isSidebarMinimized = !isSidebarMinimized"
           />
         </Transition>
-        <RouterLink to="/" aria-label="HireFlow ana sayfa">
+        <RouterLink to="/" :aria-label="t('navbar.home')">
           <HireFlowLogo />
         </RouterLink>
       </div>
@@ -24,6 +24,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useGlobalStore } from '../../stores/global-store'
 import AppNavbarActions from './components/AppNavbarActions.vue'
@@ -32,6 +33,8 @@ import HireFlowLogo from '../HireFlowLogo.vue'
 defineProps({
   isMobile: { type: Boolean, default: false },
 })
+
+const { t } = useI18n()
 
 const GlobalStore = useGlobalStore()
 const { isSidebarMinimized } = storeToRefs(GlobalStore)

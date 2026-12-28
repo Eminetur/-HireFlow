@@ -1,135 +1,257 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore, type Department } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, type Department, type Job, type TeamMember } from '../../services/hireflow'
 
-type DepartmentView = Department & { openJobs: number }
+const { t, locale } = useI18n()
 
-const store = useHireFlowStore()
+type DepartmentView = {
+  id: number
+  name: string
+  originalName: string
+  description: string
+  originalDescription: string
+  active: boolean
+  color: string
+  initials: string
+  manager: string
+  employees: number
+  openJobs: number
+}
+
+const localizedDepartmentContent: Record<string, { name: string; description: string }> = {
+  'Yazılım Geliştirme': {
+    name: 'Software Development',
+    description: 'Frontend, backend, and software architecture teams.',
+  },
+  'Ürün ve Tasarım': {
+    name: 'Product & Design',
+    description: 'Product management, UX, and UI design teams.',
+  },
+  'İnsan Kaynakları': {
+    name: 'Human Resources',
+    description: 'Recruitment and employee experience team.',
+  },
+  Pazarlama: {
+    name: 'Marketing',
+    description: 'Digital marketing and brand communications team.',
+  },
+}
+
+const colors = ['#7367f0', '#28c76f', '#00cfe8', '#ff9f43', '#ea5455', '#8b83d8']
+
 const search = ref('')
 const showForm = ref(false)
 const editingId = ref<number | null>(null)
 const selected = ref<DepartmentView | null>(null)
+const loading = ref(false)
+const errorMessage = ref('')
+
+const departmentsData = ref<Department[]>([])
+const jobs = ref<Job[]>([])
+const teamMembers = ref<TeamMember[]>([])
 
 const form = ref({
   name: '',
   description: '',
-  manager: '',
-  employees: 0,
-  openJobs: 0,
 })
 
 const departments = computed<DepartmentView[]>(() =>
-  store.departments.map((department) => ({
-    ...department,
-    openJobs: store.jobs.filter((job) => job.department === department.name && job.status === 'Yayında').length,
-  })),
+  departmentsData.value.map((department, index) => {
+    const translation = locale.value === 'gb' ? localizedDepartmentContent[department.name] : undefined
+    const displayName = translation?.name ?? department.name
+    const originalDescription = department.description ?? ''
+    const displayDescription = originalDescription
+      ? (translation?.description ?? originalDescription)
+      : t('departmentPage.noDescription')
+
+    const members = teamMembers.value.filter((member) => member.department_id === department.id)
+    const openJobs = jobs.value.filter(
+      (job) => job.department_id === department.id && job.status === 'published',
+    ).length
+
+    return {
+      id: department.id,
+      name: displayName,
+      originalName: department.name,
+      description: displayDescription,
+      originalDescription,
+      active: department.is_active,
+      color: colors[index % colors.length],
+      initials: displayName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part.charAt(0))
+        .join('')
+        .toLocaleUpperCase(locale.value === 'gb' ? 'en' : 'tr'),
+      manager: t('departmentPage.unassigned'),
+      employees: members.length,
+      openJobs,
+    }
+  }),
 )
 
 const filtered = computed(() =>
   departments.value.filter((department) =>
-    `${department.name} ${department.manager}`.toLocaleLowerCase('tr').includes(search.value.toLocaleLowerCase('tr')),
+    department.name
+      .toLocaleLowerCase(locale.value === 'gb' ? 'en' : 'tr')
+      .includes(search.value.toLocaleLowerCase(locale.value === 'gb' ? 'en' : 'tr')),
   ),
 )
 
-const totalEmployees = computed(() => departments.value.reduce((sum, department) => sum + department.employees, 0))
+const totalEmployees = computed(() => teamMembers.value.filter((member) => member.department_id !== null).length)
 
-const totalJobs = computed(() => store.jobs.filter((job) => job.status === 'Yayında').length)
+const totalJobs = computed(() => jobs.value.filter((job) => job.status === 'published').length)
 
 const activeDepartments = computed(() => departments.value.filter((department) => department.active).length)
 
+async function loadData() {
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    const [departmentData, jobData, teamData] = await Promise.all([api.departments(), api.jobs(), api.team()])
+
+    departmentsData.value = departmentData
+    jobs.value = jobData
+    teamMembers.value = teamData
+
+    if (selected.value) {
+      selected.value = departments.value.find((department) => department.id === selected.value?.id) ?? null
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('departmentPage.loadError')
+  } finally {
+    loading.value = false
+  }
+}
+
 function openCreate() {
   editingId.value = null
-  form.value = { name: '', description: '', manager: '', employees: 0, openJobs: 0 }
+  form.value = { name: '', description: '' }
+  errorMessage.value = ''
   showForm.value = true
 }
 
 function openEdit(department: DepartmentView) {
   editingId.value = department.id
   form.value = {
-    name: department.name,
-    description: department.description,
-    manager: department.manager,
-    employees: department.employees,
-    openJobs: department.openJobs,
+    name: department.originalName,
+    description: department.originalDescription,
   }
+  errorMessage.value = ''
   showForm.value = true
 }
 
-function saveDepartment() {
-  if (!form.value.name.trim() || !form.value.manager.trim()) return
+async function saveDepartment() {
+  const name = form.value.name.trim()
 
-  const data = {
-    name: form.value.name,
-    description: form.value.description,
-    manager: form.value.manager,
-    employees: form.value.employees,
-  }
-
-  const success =
-    editingId.value !== null ? store.updateDepartment(editingId.value, data) : store.addDepartment(data) !== null
-
-  if (!success) {
-    window.alert('Bu departman adı zaten kullanılıyor.')
+  if (name.length < 2) {
+    errorMessage.value = t('departmentPage.nameValidation')
     return
   }
 
-  showForm.value = false
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    const data = {
+      name,
+      description: form.value.description.trim() || undefined,
+    }
+
+    if (editingId.value !== null) {
+      await api.updateDepartment(editingId.value, data)
+    } else {
+      await api.createDepartment(data)
+    }
+
+    showForm.value = false
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('departmentPage.saveError')
+  } finally {
+    loading.value = false
+  }
 }
 
-function toggleStatus(department: DepartmentView) {
-  store.toggleDepartment(department.id)
+async function toggleStatus(department: DepartmentView) {
+  errorMessage.value = ''
+
+  try {
+    await api.updateDepartment(department.id, {
+      is_active: !department.active,
+    })
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('departmentPage.statusError')
+  }
 }
 
-function deleteDepartment(department: DepartmentView) {
-  if (!window.confirm(`"${department.name}" departmanını silmek istediğine emin misin?`)) return
-
-  if (!store.deleteDepartment(department.id)) {
-    window.alert('Bu departmana bağlı ilan veya ekip üyesi var. Önce bu ilişkileri güncelleyin.')
+async function deleteDepartment(department: DepartmentView) {
+  if (!window.confirm(`"${department.name}" ${t('departmentPage.deleteConfirm')}`)) {
     return
   }
 
-  selected.value = null
+  errorMessage.value = ''
+
+  try {
+    await api.deleteDepartment(department.id)
+    selected.value = null
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('departmentPage.deleteError')
+  }
 }
+
+onMounted(loadData)
 </script>
 
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">ORGANİZASYON YÖNETİMİ</div>
-        <h1>Departmanlar</h1>
-        <p class="subtitle">Şirket organizasyonunu ve departman ekiplerini tek yerden yönetin.</p>
+        <div class="eyebrow">{{ t('departmentPage.eyebrow') }}</div>
+        <h1>{{ t('departmentPage.title') }}</h1>
+        <p class="subtitle">{{ t('departmentPage.subtitle') }}</p>
       </div>
-      <button class="button button-primary" @click="openCreate">＋ Departman ekle</button>
+      <button class="button button-primary" @click="openCreate">＋ {{ t('departmentPage.addDepartment') }}</button>
     </header>
+
+    <p v-if="errorMessage" class="page-error">{{ errorMessage }}</p>
+    <p v-if="loading" class="description">{{ t('departmentPage.loading') }}</p>
 
     <section class="stats">
       <article class="stat-card">
         <span class="stat-icon purple">▦</span>
         <div>
-          <small>Toplam departman</small><strong>{{ departments.length }}</strong
-          ><small>{{ activeDepartments }} aktif departman</small>
+          <small>{{ t('departmentPage.totalDepartments') }}</small>
+          <strong>{{ departments.length }}</strong>
+          <small>{{ activeDepartments }} {{ t('departmentPage.activeDepartments') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon blue">♙</span>
         <div>
-          <small>Toplam çalışan</small><strong>{{ totalEmployees }}</strong
-          ><small>Tüm departmanlar</small>
+          <small>{{ t('departmentPage.totalEmployees') }}</small>
+          <strong>{{ totalEmployees }}</strong>
+          <small>{{ t('departmentPage.assignedMembers') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon orange">▤</span>
         <div>
-          <small>Açık pozisyon</small><strong>{{ totalJobs }}</strong
-          ><small>İşe alım devam ediyor</small>
+          <small>{{ t('departmentPage.openPositions') }}</small>
+          <strong>{{ totalJobs }}</strong>
+          <small>{{ t('departmentPage.publishedJobs') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon green">✓</span>
         <div>
-          <small>Aktif departman</small><strong>{{ activeDepartments }}</strong
-          ><small>Organizasyon durumu</small>
+          <small>{{ t('departmentPage.activeDepartment') }}</small>
+          <strong>{{ activeDepartments }}</strong>
+          <small>{{ t('departmentPage.organizationStatus') }}</small>
         </div>
       </article>
     </section>
@@ -137,11 +259,12 @@ function deleteDepartment(department: DepartmentView) {
     <section class="content-panel">
       <div class="panel-heading">
         <div>
-          <h2>Departman listesi</h2>
-          <p>Departman bilgilerini görüntüleyin ve yönetin.</p>
+          <h2>{{ t('departmentPage.departmentList') }}</h2>
+          <p>{{ t('departmentPage.listDescription') }}</p>
         </div>
         <div class="search-box">
-          <span>⌕</span><input v-model="search" placeholder="Departman veya yönetici ara..." />
+          <span>⌕</span>
+          <input v-model="search" :placeholder="t('departmentPage.searchPlaceholder')" />
         </div>
       </div>
 
@@ -156,109 +279,114 @@ function deleteDepartment(department: DepartmentView) {
 
           <div class="department-title">
             <h3>{{ department.name }}</h3>
-            <span class="status" :class="department.active ? 'active' : 'inactive'">{{
-              department.active ? 'Aktif' : 'Pasif'
-            }}</span>
+            <span class="status" :class="department.active ? 'active' : 'inactive'">
+              {{ department.active ? t('departmentPage.active') : t('departmentPage.inactive') }}
+            </span>
           </div>
+
           <p class="description">{{ department.description }}</p>
 
           <div class="manager">
-            <span class="avatar" :style="{ background: department.color + '20', color: department.color }">{{
-              department.initials
-            }}</span>
+            <span class="avatar" :style="{ background: department.color + '20', color: department.color }">
+              {{ department.initials }}
+            </span>
             <div>
-              <small>Departman yöneticisi</small><strong>{{ department.manager }}</strong>
+              <small>{{ t('departmentPage.departmentTeam') }}</small>
+              <strong>{{ department.name }}</strong>
             </div>
           </div>
 
           <div class="card-metrics">
             <div>
-              <strong>{{ department.employees }}</strong
-              ><small>Çalışan</small>
+              <strong>{{ department.employees }}</strong>
+              <small>{{ t('departmentPage.employees') }}</small>
             </div>
             <div>
-              <strong>{{ department.openJobs }}</strong
-              ><small>Açık pozisyon</small>
+              <strong>{{ department.openJobs }}</strong>
+              <small>{{ t('departmentPage.openPositions') }}</small>
             </div>
           </div>
 
           <div class="card-actions">
-            <button class="button button-light" @click="openEdit(department)">Düzenle</button>
+            <button class="button button-light" @click="openEdit(department)">{{ t('departmentPage.edit') }}</button>
             <button class="button button-outline" @click="toggleStatus(department)">
-              {{ department.active ? 'Pasifleştir' : 'Aktifleştir' }}
+              {{ department.active ? t('departmentPage.deactivate') : t('departmentPage.activate') }}
             </button>
           </div>
         </article>
 
         <button class="add-card" @click="openCreate">
           <span>＋</span>
-          <strong>Yeni departman oluştur</strong>
-          <small>Organizasyonunuza yeni bir ekip ekleyin.</small>
+          <strong>{{ t('departmentPage.createNew') }}</strong>
+          <small>{{ t('departmentPage.createDescription') }}</small>
         </button>
       </div>
 
-      <div v-if="filtered.length === 0" class="empty">Aramanızla eşleşen departman bulunamadı.</div>
+      <div v-if="!loading && filtered.length === 0" class="empty">{{ t('departmentPage.emptySearch') }}</div>
     </section>
 
+    <!-- Departman oluşturma / düzenleme -->
     <div v-if="showForm" class="modal-backdrop" @click.self="showForm = false">
       <form class="modal" @submit.prevent="saveDepartment">
         <button type="button" class="modal-close" @click="showForm = false">×</button>
-        <div class="eyebrow">ORGANİZASYON</div>
-        <h2>{{ editingId ? 'Departmanı düzenle' : 'Yeni departman' }}</h2>
-        <p class="subtitle">Departman bilgilerini girin.</p>
+        <div class="eyebrow">{{ t('departmentPage.organization') }}</div>
+        <h2>{{ editingId ? t('departmentPage.editDepartment') : t('departmentPage.newDepartment') }}</h2>
+        <p class="subtitle">{{ t('departmentPage.formDescription') }}</p>
 
-        <label>Departman adı<input v-model="form.name" required placeholder="Örn. Yazılım Geliştirme" /></label>
-        <label
-          >Açıklama<textarea v-model="form.description" rows="3" placeholder="Departmanın görev ve sorumlulukları..." />
+        <label>
+          {{ t('departmentPage.departmentName') }}
+          <input v-model="form.name" required :placeholder="t('departmentPage.namePlaceholder')" />
         </label>
-        <label>Departman yöneticisi<input v-model="form.manager" required placeholder="Ad Soyad" /></label>
-        <div class="form-row">
-          <label>Çalışan sayısı<input v-model.number="form.employees" type="number" min="0" /></label>
-          <label>Açık pozisyon<input v-model.number="form.openJobs" type="number" min="0" /></label>
-        </div>
+
+        <label>
+          {{ t('departmentPage.description') }}
+          <textarea v-model="form.description" rows="3" :placeholder="t('departmentPage.descriptionPlaceholder')" />
+        </label>
+
+        <p class="description">
+          {{ t('departmentPage.employees') }} sayısı ve açık pozisyonlar kayıtlar üzerinden otomatik hesaplanır.
+        </p>
 
         <div class="modal-actions">
-          <button type="button" class="button button-light" @click="showForm = false">Vazgeç</button>
-          <button type="submit" class="button button-primary">Kaydet</button>
+          <button type="button" class="button button-light" @click="showForm = false">
+            {{ t('departmentPage.cancel') }}
+          </button>
+          <button type="submit" class="button button-primary" :disabled="loading">
+            {{ loading ? t('departmentPage.saving') : t('departmentPage.save') }}
+          </button>
         </div>
       </form>
     </div>
 
+    <!-- Departman detayları -->
     <div v-if="selected" class="modal-backdrop" @click.self="selected = null">
-      <section class="modal detail-modal">
-        <button class="modal-close" @click="selected = null">×</button>
-        <div class="eyebrow">DEPARTMAN DETAYI</div>
-        <div class="detail-heading">
-          <span class="department-symbol large" :style="{ background: selected.color + '18', color: selected.color }"
-            >▦</span
-          >
-          <div>
-            <h2>{{ selected.name }}</h2>
-            <span class="status" :class="selected.active ? 'active' : 'inactive'">{{
-              selected.active ? 'Aktif' : 'Pasif'
-            }}</span>
-          </div>
-        </div>
+      <section class="modal">
+        <button type="button" class="modal-close" @click="selected = null">×</button>
+        <div class="eyebrow">{{ t('departmentPage.detailTitle') }}</div>
+        <h2>{{ selected.name }}</h2>
+        <span class="status" :class="selected.active ? 'active' : 'inactive'">
+          {{ selected.active ? t('departmentPage.active') : t('departmentPage.inactive') }}
+        </span>
+
         <p class="description detail-description">{{ selected.description }}</p>
+
         <div class="detail-metrics">
           <div>
-            <strong>{{ selected.employees }}</strong
-            ><small>Çalışan</small>
+            <strong>{{ selected.employees }}</strong>
+            <small>{{ t('departmentPage.employees') }}</small>
           </div>
           <div>
-            <strong>{{ selected.openJobs }}</strong
-            ><small>Açık pozisyon</small>
+            <strong>{{ selected.openJobs }}</strong>
+            <small>{{ t('departmentPage.openPositions') }}</small>
           </div>
         </div>
-        <div class="manager detail-manager">
-          <span class="avatar">{{ selected.initials }}</span>
-          <div>
-            <small>Departman yöneticisi</small><strong>{{ selected.manager }}</strong>
-          </div>
-        </div>
+
         <div class="modal-actions">
-          <button class="button button-danger" @click="deleteDepartment(selected!)">Departmanı sil</button>
+          <button type="button" class="button button-danger" @click="deleteDepartment(selected!)">
+            {{ t('departmentPage.deleteDepartment') }}
+          </button>
           <button
+            type="button"
             class="button button-primary"
             @click="
               () => {
@@ -267,7 +395,7 @@ function deleteDepartment(department: DepartmentView) {
               }
             "
           >
-            Düzenle
+            {{ t('departmentPage.edit') }}
           </button>
         </div>
       </section>

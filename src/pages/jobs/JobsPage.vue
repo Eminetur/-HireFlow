@@ -1,73 +1,189 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, type Job, type Department, type Application } from '../../services/hireflow'
 
-const store = useHireFlowStore()
-const jobs = computed(() => store.jobs)
+const { t, locale } = useI18n()
+
+const records = ref<Job[]>([])
+const departments = ref<Department[]>([])
+const applications = ref<Application[]>([])
+const loading = ref(false)
+const error = ref('')
 const search = ref('')
-const statusFilter = ref('Tümü')
+const statusFilter = ref('all')
 const showModal = ref(false)
-const form = ref({ title: '', department: 'Yazılım', location: 'İstanbul / Hibrit', type: 'Tam zamanlı' })
+
+const form = ref({
+  title: '',
+  department: 'Software',
+  location: 'Remote',
+  type: 'full_time',
+})
+
+const jobs = computed(() =>
+  records.value.map((job) => ({
+    ...job,
+    department: departments.value.find((item) => item.id === job.department_id)?.name ?? 'Unassigned',
+    location: job.location || 'Not specified',
+    type: t(`jobs.types.${job.employment_type}`),
+    status: t(`jobs.statuses.${job.status}`),
+    statusCode: job.status,
+    date: new Date(job.created_at).toLocaleDateString(locale.value === 'tr' ? 'tr-TR' : 'en-US'),
+    applications: applications.value.filter((item) => item.job_id === job.id).length,
+  })),
+)
 
 const filteredJobs = computed(() =>
   jobs.value.filter((job) => {
-    const matchesSearch = `${job.title} ${job.department} ${job.location}`
-      .toLocaleLowerCase('tr')
-      .includes(search.value.toLocaleLowerCase('tr'))
-    return matchesSearch && (statusFilter.value === 'Tümü' || job.status === statusFilter.value)
+    const query = search.value.trim().toLowerCase()
+    const matchesSearch = `${job.title} ${job.department} ${job.location}`.toLowerCase().includes(query)
+    const matchesStatus = statusFilter.value === 'all' || job.statusCode === statusFilter.value
+
+    return matchesSearch && matchesStatus
   }),
 )
 
-function createJob() {
-  if (!form.value.title.trim()) return
-  store.addJob({ ...form.value, title: form.value.title.trim() })
-  form.value = { title: '', department: 'Yazılım', location: 'İstanbul / Hibrit', type: 'Tam zamanlı' }
-  showModal.value = false
+const publishedCount = computed(() => records.value.filter((job) => job.status === 'published').length)
+const draftCount = computed(() => records.value.filter((job) => job.status === 'draft').length)
+const totalApplications = computed(() => jobs.value.reduce((sum, job) => sum + job.applications, 0))
+
+async function loadData() {
+  loading.value = true
+  error.value = ''
+
+  try {
+    const [jobData, departmentData, applicationData] = await Promise.all([
+      api.jobs(),
+      api.departments(),
+      api.applications(),
+    ])
+
+    records.value = jobData
+    departments.value = departmentData
+    applications.value = applicationData
+  } catch (err) {
+    console.error('Job listings could not be loaded:', err)
+    error.value = err instanceof Error ? err.message : t('jobs.loadError')
+  } finally {
+    loading.value = false
+  }
+}
+
+function clearFilters() {
+  search.value = ''
+  statusFilter.value = 'all'
+}
+
+function resetForm() {
+  form.value = {
+    title: '',
+    department: 'Software',
+    location: 'Remote',
+    type: 'full_time',
+  }
+}
+
+async function createJob() {
+  const title = form.value.title.trim()
+  if (!title) return
+
+  const department = departments.value.find((item) => item.name.toLowerCase() === form.value.department.toLowerCase())
+
+  try {
+    error.value = ''
+
+    const created = await api.createJob({
+      title,
+      description: `${title} position description`,
+      department_id: department?.id ?? null,
+      location: form.value.location,
+      employment_type: form.value.type,
+      status: 'draft',
+    })
+
+    records.value.unshift(created)
+    resetForm()
+    showModal.value = false
+  } catch (err) {
+    console.error('Job posting could not be created:', err)
+    error.value = err instanceof Error ? err.message : t('jobs.createError')
+  }
+}
+
+async function toggleJobStatus(job: (typeof jobs.value)[number]) {
+  const record = records.value.find((item) => item.id === job.id)
+  if (!record) return
+
+  const nextStatus = record.status === 'published' ? 'closed' : 'published'
+
+  try {
+    error.value = ''
+    const updated = await api.updateJob(record.id, { status: nextStatus })
+    records.value = records.value.map((item) => (item.id === updated.id ? updated : item))
+  } catch (err) {
+    console.error('Job status could not be updated:', err)
+    error.value = err instanceof Error ? err.message : t('jobs.updateError')
+  }
 }
 
 function statusClass(status: string) {
-  return status === 'Yayında' ? 'live' : status === 'Taslak' ? 'draft' : 'closed'
+  if (status === 'published') return 'live'
+  if (status === 'draft') return 'draft'
+  return 'closed'
 }
+
+onMounted(loadData)
 </script>
 
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">İŞE ALIM YÖNETİMİ</div>
-        <h1>İş İlanları</h1>
-        <p class="subtitle">Açık pozisyonlarınızı yönetin ve başvuruları takip edin.</p>
+        <div class="eyebrow">RECRUITMENT MANAGEMENT</div>
+        <h1>{{ t('jobs.title') }}</h1>
+        <p class="subtitle">{{ t('jobs.description') }}</p>
       </div>
-      <button class="button button-primary" @click="showModal = true">＋ Yeni ilan oluştur</button>
+      <button class="button button-primary" @click="showModal = true">＋ {{ t('jobs.create') }}</button>
     </header>
+
+    <p v-if="error" class="empty">{{ error }}</p>
+    <p v-if="loading" class="empty">{{ t('jobs.loading') }}</p>
 
     <section class="stats">
       <article class="stat-card">
         <span class="stat-icon purple">▤</span>
         <div>
-          <small>Toplam ilan</small><strong>{{ jobs.length }}</strong
-          ><small class="muted">Tüm pozisyonlar</small>
+          <small>{{ t('jobs.total') }}</small>
+          <strong>{{ jobs.length }}</strong>
+          <small class="muted">{{ t('jobs.allPositions') }}</small>
         </div>
       </article>
+
       <article class="stat-card">
         <span class="stat-icon green">●</span>
         <div>
-          <small>Yayındaki ilanlar</small><strong>{{ jobs.filter((j) => j.status === 'Yayında').length }}</strong
-          ><small class="positive">Aktif başvurular</small>
+          <small>{{ t('jobs.published') }}</small>
+          <strong>{{ publishedCount }}</strong>
+          <small class="positive">{{ t('jobs.active') }}</small>
         </div>
       </article>
+
       <article class="stat-card">
         <span class="stat-icon orange">◷</span>
         <div>
-          <small>Taslak ilanlar</small><strong>{{ jobs.filter((j) => j.status === 'Taslak').length }}</strong
-          ><small class="muted">Yayınlanmayı bekliyor</small>
+          <small>{{ t('jobs.drafts') }}</small>
+          <strong>{{ draftCount }}</strong>
+          <small class="muted">{{ t('jobs.waiting') }}</small>
         </div>
       </article>
+
       <article class="stat-card">
         <span class="stat-icon blue">♙</span>
         <div>
-          <small>Toplam başvuru</small><strong>{{ jobs.reduce((sum, job) => sum + job.applications, 0) }}</strong
-          ><small class="muted">Tüm ilanlar</small>
+          <small>{{ t('jobs.applications') }}</small>
+          <strong>{{ totalApplications }}</strong>
+          <small class="muted">{{ t('jobs.allJobs') }}</small>
         </div>
       </article>
     </section>
@@ -75,94 +191,116 @@ function statusClass(status: string) {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2>Pozisyonlar</h2>
-          <p>{{ filteredJobs.length }} ilan listeleniyor</p>
+          <h2>{{ t('jobs.positions') }}</h2>
+          <p>{{ filteredJobs.length }} {{ t('jobs.listed') }}</p>
         </div>
-        <button
-          class="button button-light"
-          @click="search = ''; statusFilter = 'Tümü'"
-        >
-          Filtreleri temizle
+        <button class="button button-light" @click="clearFilters">
+          {{ t('jobs.clearFilters') }}
         </button>
       </div>
+
       <div class="toolbar">
         <div class="search-box">
-          <span>⌕</span><input v-model="search" placeholder="Pozisyon, departman veya konum ara..." />
+          <span>⌕</span>
+          <input v-model="search" :placeholder="t('jobs.search')" />
         </div>
+
         <select v-model="statusFilter" class="filter-select">
-          <option>Tümü</option>
-          <option>Yayında</option>
-          <option>Taslak</option>
-          <option>Kapalı</option>
+          <option value="all">{{ t('jobs.all') }}</option>
+          <option value="published">{{ t('jobs.statuses.published') }}</option>
+          <option value="draft">{{ t('jobs.statuses.draft') }}</option>
+          <option value="closed">{{ t('jobs.statuses.closed') }}</option>
+          <option value="paused">{{ t('jobs.statuses.paused') }}</option>
         </select>
       </div>
+
       <div class="job-list">
         <article v-for="job in filteredJobs" :key="job.id" class="job-row">
           <div class="job-symbol">▤</div>
+
           <div class="job-main">
-            <strong>{{ job.title }}</strong
-            ><span>{{ job.department }} <i>•</i> {{ job.location }}</span>
+            <strong>{{ job.title }}</strong>
+            <span>{{ job.department }} <i>•</i> {{ job.location }}</span>
           </div>
+
           <div class="job-meta">
-            <strong>{{ job.applications }}</strong
-            ><span>Başvuru</span>
+            <strong>{{ job.applications }}</strong>
+            <span>{{ t('jobs.application') }}</span>
           </div>
+
           <div class="job-meta">
-            <strong>{{ job.type }}</strong
-            ><span>Çalışma şekli</span>
+            <strong>{{ job.type }}</strong>
+            <span>{{ t('jobs.employmentType') }}</span>
           </div>
+
           <div class="job-status">
-            <span class="status" :class="statusClass(job.status)">{{ job.status }}</span
-            ><small>{{ job.date }}</small>
+            <span class="status" :class="statusClass(job.statusCode)">
+              {{ job.status }}
+            </span>
+            <small>{{ job.date }}</small>
           </div>
-          <button
-            class="more"
-            :aria-label="job.title + ' ilanını kapat'"
-            @click="job.status = job.status === 'Yayında' ? 'Kapalı' : 'Yayında'"
-          >
-            •••
-          </button>
+
+          <button class="more" :aria-label="job.title + ' change status'" @click="toggleJobStatus(job)">•••</button>
         </article>
-        <div v-if="filteredJobs.length === 0" class="empty">Aramanızla eşleşen ilan bulunamadı.</div>
+
+        <div v-if="filteredJobs.length === 0" class="empty">
+          {{ t('jobs.noResults') }}
+        </div>
       </div>
     </section>
 
     <div v-if="showModal" class="modal-backdrop" @click.self="showModal = false">
       <form class="modal" @submit.prevent="createJob">
         <button type="button" class="modal-close" @click="showModal = false">×</button>
-        <div class="eyebrow">YENİ POZİSYON</div>
-        <h2>İş ilanı oluştur</h2>
-        <p class="subtitle">İlan bilgilerini girerek taslak oluşturun.</p>
-        <label>Pozisyon adı<input v-model="form.title" required placeholder="Örn. Backend Developer" /></label>
-        <label
-          >Departman<select v-model="form.department">
-            <option>Yazılım</option>
-            <option>Tasarım</option>
-            <option>Ürün</option>
-            <option>Veri</option>
-            <option>İnsan Kaynakları</option>
-            <option>Altyapı</option>
-          </select></label
-        >
-        <label
-          >Konum<select v-model="form.location">
-            <option>İstanbul / Hibrit</option>
-            <option>İstanbul / Ofis</option>
-            <option>Uzaktan</option>
-            <option>Ankara / Hibrit</option>
-          </select></label
-        >
-        <label
-          >Çalışma şekli<select v-model="form.type">
-            <option>Tam zamanlı</option>
-            <option>Yarı zamanlı</option>
-            <option>Staj</option>
-            <option>Sözleşmeli</option>
-          </select></label
-        >
+
+        <div class="eyebrow">{{ t('jobs.newPosition') }}</div>
+        <h2>{{ t('jobs.createTitle') }}</h2>
+        <p class="subtitle">{{ t('jobs.createDescription') }}</p>
+
+        <label>
+          {{ t('jobs.jobTitle') }}
+          <input v-model="form.title" required :placeholder="t('jobs.titlePlaceholder')" />
+        </label>
+
+        <label>
+          {{ t('jobs.department') }}
+          <select v-model="form.department">
+            <option>Software</option>
+            <option>Design</option>
+            <option>Product</option>
+            <option>Data</option>
+            <option>Human Resources</option>
+            <option>Infrastructure</option>
+          </select>
+        </label>
+
+        <label>
+          {{ t('jobs.location') }}
+          <select v-model="form.location">
+            <option value="Istanbul / Hybrid">{{ t('jobs.locations.istanbulHybrid') }}</option>
+            <option value="Istanbul / On-site">{{ t('jobs.locations.istanbulOnsite') }}</option>
+            <option value="Remote">{{ t('jobs.locations.remoteOption') }}</option>
+            <option value="Ankara / Hybrid">{{ t('jobs.locations.ankaraHybrid') }}</option>
+          </select>
+        </label>
+
+        <label>
+          {{ t('jobs.type') }}
+          <select v-model="form.type">
+            <option value="full_time">{{ t('jobs.types.full_time') }}</option>
+            <option value="part_time">{{ t('jobs.types.part_time') }}</option>
+            <option value="internship">{{ t('jobs.types.internship') }}</option>
+            <option value="contract">{{ t('jobs.types.contract') }}</option>
+          </select>
+        </label>
+
         <div class="modal-actions">
-          <button type="button" class="button button-light" @click="showModal = false">Vazgeç</button
-          ><button type="submit" class="button button-primary">Taslak oluştur</button>
+          <button type="button" class="button button-light" @click="showModal = false">
+            {{ t('jobs.cancel') }}
+          </button>
+          <button type="submit" class="button button-primary">
+            {{ t('jobs.createDraft') }}
+          </button>
         </div>
       </form>
     </div>

@@ -1,12 +1,43 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore, type HireFlowEvaluation } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  api,
+  type Evaluation as ApiEvaluation,
+  type Candidate as ApiCandidate,
+  type Application as ApiApplication,
+  type Job as ApiJob,
+} from '../../services/hireflow'
 
-const store = useHireFlowStore()
-type Evaluation = HireFlowEvaluation
+interface Evaluation {
+  id: number
+  applicationId: number
+  candidateId: number
+  name: string
+  initials: string
+  position: string
+  interviewer: string
+  date: string
+  technical: number
+  communication: number
+  problemSolving: number
+  culture: number
+  recommendation: string
+  strengths: string
+  improvements: string
+  notes: string
+}
 
-const evaluations = computed(() => store.evaluations)
-const candidates = computed(() => store.candidates)
+const { t, locale } = useI18n()
+
+const evaluations = ref<Evaluation[]>([])
+const candidates = ref<ApiCandidate[]>([])
+const applications = ref<ApiApplication[]>([])
+const jobs = ref<ApiJob[]>([])
+
+const loading = ref(false)
+const saving = ref(false)
+const errorMessage = ref('')
 
 const search = ref('')
 const filter = ref('Tümü')
@@ -14,21 +45,118 @@ const selected = ref<Evaluation | null>(null)
 const showForm = ref(false)
 
 const form = ref({
-  candidateId: null as number | null,
-  interviewer: '',
+  applicationId: null as number | null,
   technical: 3,
   communication: 3,
   problemSolving: 3,
   culture: 3,
-  recommendation: 'Değerlendirme bekliyor',
   strengths: '',
   improvements: '',
   notes: '',
 })
 
-const selectedCandidate = computed(
-  () => candidates.value.find((candidate) => candidate.id === form.value.candidateId) ?? null,
+const initialsOf = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .map((part) => part[0] ?? '')
+    .slice(0, 2)
+    .join('')
+    .toLocaleUpperCase('tr-TR')
+
+const formatDate = (value: string) =>
+  new Date(value).toLocaleDateString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  })
+
+const applicationOptions = computed(() =>
+  applications.value.map((application) => {
+    const candidate = candidates.value.find((item) => item.id === application.candidate_id)
+    const job = jobs.value.find((item) => item.id === application.job_id)
+
+    return {
+      id: application.id,
+      candidateId: application.candidate_id,
+      name: candidate?.full_name ?? `Aday #${application.candidate_id}`,
+      position: job?.title ?? `İlan #${application.job_id}`,
+      email: candidate?.email ?? '',
+    }
+  }),
 )
+
+const selectedApplication = computed(
+  () => applicationOptions.value.find((item) => item.id === form.value.applicationId) ?? null,
+)
+
+function recommendationOf(score: number) {
+  if (score >= 90) return 'Kesinlikle olumlu'
+  if (score >= 75) return 'Olumlu'
+  if (score >= 60) return 'Kararsız'
+  return 'Olumsuz'
+}
+
+function recommendationLabel(value: string) {
+  const labels: Record<string, string> = {
+    'Kesinlikle olumlu': t('evaluationsPage.decisions.strongPositive'),
+    Olumlu: t('evaluationsPage.decisions.positive'),
+    Kararsız: t('evaluationsPage.decisions.uncertain'),
+    Olumsuz: t('evaluationsPage.decisions.negative'),
+    'Değerlendirme bekliyor': t('evaluationsPage.decisions.waiting'),
+  }
+  return labels[value] ?? value
+}
+
+function mapEvaluation(item: ApiEvaluation): Evaluation {
+  const application = applications.value.find((app) => app.id === item.application_id)
+  const candidate = candidates.value.find((person) => person.id === application?.candidate_id)
+  const job = jobs.value.find((position) => position.id === application?.job_id)
+
+  const name = candidate?.full_name ?? `Aday #${application?.candidate_id ?? item.application_id}`
+
+  return {
+    id: item.id,
+    applicationId: item.application_id,
+    candidateId: application?.candidate_id ?? 0,
+    name,
+    initials: initialsOf(name),
+    position: job?.title ?? 'Pozisyon bilgisi yok',
+    interviewer: `Kullanıcı #${item.evaluator_id}`,
+    date: formatDate(item.created_at),
+    technical: item.technical_score,
+    communication: item.communication_score,
+    problemSolving: item.experience_score,
+    culture: item.culture_score,
+    recommendation: recommendationOf(item.overall_score),
+    strengths: '',
+    improvements: '',
+    notes: item.comments ?? '',
+  }
+}
+
+async function loadData() {
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    const [evaluationData, applicationData, candidateData, jobData] = await Promise.all([
+      api.evaluations(),
+      api.applications(),
+      api.candidates(),
+      api.jobs(),
+    ])
+
+    applications.value = applicationData
+    candidates.value = candidateData
+    jobs.value = jobData
+    evaluations.value = evaluationData.map(mapEvaluation)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('evaluationsPage.errors.load')
+  } finally {
+    loading.value = false
+  }
+}
 
 const average = (item: Evaluation) =>
   Math.round((item.technical + item.communication + item.problemSolving + item.culture) / 4)
@@ -36,14 +164,23 @@ const average = (item: Evaluation) =>
 const filtered = computed(() =>
   evaluations.value.filter((item) => {
     const matchesSearch = `${item.name} ${item.position} ${item.interviewer}`
-      .toLocaleLowerCase('tr')
-      .includes(search.value.toLocaleLowerCase('tr'))
+      .toLocaleLowerCase('tr-TR')
+      .includes(search.value.toLocaleLowerCase('tr-TR'))
 
+    const filterMap: Record<string, string> = {
+      [t('evaluationsPage.filters.all')]: 'Tümü',
+      [t('evaluationsPage.decisions.positive')]: 'Olumlu',
+      [t('evaluationsPage.decisions.strongPositive')]: 'Kesinlikle olumlu',
+      [t('evaluationsPage.decisions.uncertain')]: 'Kararsız',
+      [t('evaluationsPage.decisions.negative')]: 'Olumsuz',
+      [t('evaluationsPage.decisions.waiting')]: 'Değerlendirme bekliyor',
+    }
+    const selectedFilter = filterMap[filter.value] ?? filter.value
     const matchesFilter =
-      filter.value === 'Tümü' ||
-      (filter.value === 'Olumlu' &&
+      selectedFilter === 'Tümü' ||
+      (selectedFilter === 'Olumlu' &&
         (item.recommendation === 'Olumlu' || item.recommendation === 'Kesinlikle olumlu')) ||
-      item.recommendation === filter.value
+      item.recommendation === selectedFilter
 
     return matchesSearch && matchesFilter
   }),
@@ -61,12 +198,7 @@ const positiveCount = computed(
       .length,
 )
 
-const pendingCount = computed(
-  () =>
-    evaluations.value.filter(
-      (item) => item.recommendation === 'Değerlendirme bekliyor' || item.recommendation === 'Kararsız',
-    ).length,
-)
+const uncertainCount = computed(() => evaluations.value.filter((item) => item.recommendation === 'Kararsız').length)
 
 function scoreClass(score: number) {
   if (score >= 85) return 'excellent'
@@ -77,80 +209,106 @@ function scoreClass(score: number) {
 
 function resetForm() {
   form.value = {
-    candidateId: null,
-    interviewer: '',
+    applicationId: null,
     technical: 3,
     communication: 3,
     problemSolving: 3,
     culture: 3,
-    recommendation: 'Değerlendirme bekliyor',
     strengths: '',
     improvements: '',
     notes: '',
   }
 }
 
-function createEvaluation() {
-  if (!form.value.candidateId || !form.value.interviewer.trim()) return
+async function createEvaluation() {
+  if (!form.value.applicationId) {
+    errorMessage.value = t('evaluationsPage.errors.applicationRequired')
+    return
+  }
 
-  store.addEvaluation({
-    candidateId: form.value.candidateId,
-    interviewer: form.value.interviewer.trim(),
-    technical: form.value.technical * 20,
-    communication: form.value.communication * 20,
-    problemSolving: form.value.problemSolving * 20,
-    culture: form.value.culture * 20,
-    recommendation: form.value.recommendation,
-    strengths: form.value.strengths,
-    improvements: form.value.improvements,
-    notes: form.value.notes,
-  })
+  saving.value = true
+  errorMessage.value = ''
 
-  selected.value = evaluations.value[0] ?? null
-  showForm.value = false
-  resetForm()
+  try {
+    const comments = [
+      form.value.strengths ? `Güçlü yönler: ${form.value.strengths}` : '',
+      form.value.improvements ? `Gelişim alanları: ${form.value.improvements}` : '',
+      form.value.notes ? `Notlar: ${form.value.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+
+    await api.createEvaluation({
+      application_id: form.value.applicationId,
+      technical_score: form.value.technical * 20,
+      communication_score: form.value.communication * 20,
+      experience_score: form.value.problemSolving * 20,
+      culture_score: form.value.culture * 20,
+      comments: comments || undefined,
+    })
+
+    await loadData()
+    selected.value = evaluations.value[0] ?? null
+    showForm.value = false
+    resetForm()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('evaluationsPage.errors.save')
+  } finally {
+    saving.value = false
+  }
 }
-</script>
 
+onMounted(loadData)
+</script>
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">ADAY ANALİZİ</div>
-        <h1>Aday Değerlendirmeleri</h1>
-        <p class="subtitle">Aday performanslarını ölçün ve veriye dayalı işe alım kararları alın.</p>
+        <div class="eyebrow">{{ t('evaluationsPage.eyebrow') }}</div>
+        <h1>{{ t('evaluationsPage.title') }}</h1>
+        <p class="subtitle">{{ t('evaluationsPage.subtitle') }}</p>
       </div>
-      <button class="button button-primary" @click="showForm = true">＋ Değerlendirme ekle</button>
+      <button class="button button-primary" @click="showForm = true">{{ t('evaluationsPage.add') }}</button>
     </header>
+    <div v-if="errorMessage" class="error-message">
+      {{ errorMessage }}
+    </div>
+
+    <div v-if="loading" class="subtitle">{{ t('evaluationsPage.loading') }}</div>
 
     <section class="stats">
       <article class="stat-card">
         <span class="stat-icon purple">◎</span>
         <div>
-          <small>Toplam değerlendirme</small><strong>{{ evaluations.length }}</strong
-          ><small>Tüm adaylar</small>
+          <small>{{ t('evaluationsPage.stats.total') }}</small
+          ><strong>{{ evaluations.length }}</strong
+          ><small>{{ t('evaluationsPage.stats.allCandidates') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon green">★</span>
         <div>
-          <small>Ortalama puan</small><strong>{{ averageScore }}/100</strong><small>Genel performans</small>
+          <small>{{ t('evaluationsPage.stats.average') }}</small
+          ><strong>{{ averageScore }}/100</strong><small>{{ t('evaluationsPage.stats.performance') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon blue">✓</span>
         <div>
-          <small>Olumlu değerlendirme</small><strong>{{ positiveCount }}</strong
+          <small>{{ t('evaluationsPage.stats.positive') }}</small
+          ><strong>{{ positiveCount }}</strong
           ><small
-            >{{ evaluations.length ? Math.round((positiveCount / evaluations.length) * 100) : 0 }}% olumlu oran</small
+            >{{ evaluations.length ? Math.round((positiveCount / evaluations.length) * 100) : 0 }}%
+            {{ t('evaluationsPage.stats.positiveRate') }}</small
           >
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon orange">◷</span>
         <div>
-          <small>Karar bekleyen</small><strong>{{ pendingCount }}</strong
-          ><small>Takip edilmeli</small>
+          <small>{{ t('evaluationsPage.stats.uncertain') }}</small
+          ><strong>{{ uncertainCount }}</strong
+          ><small>{{ t('evaluationsPage.stats.needsReview') }}</small>
         </div>
       </article>
     </section>
@@ -158,8 +316,8 @@ function createEvaluation() {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2>Değerlendirme kayıtları</h2>
-          <p>{{ filtered.length }} kayıt listeleniyor</p>
+          <h2>{{ t('evaluationsPage.records.title') }}</h2>
+          <p>{{ filtered.length }} {{ t('evaluationsPage.records.listed') }}</p>
         </div>
         <button
           class="button button-light"
@@ -170,21 +328,21 @@ function createEvaluation() {
             }
           "
         >
-          Filtreleri temizle
+          {{ t('evaluationsPage.records.clear') }}
         </button>
       </div>
 
       <div class="toolbar">
         <div class="search-box">
-          <span>⌕</span><input v-model="search" placeholder="Aday, pozisyon veya değerlendirici ara..." />
+          <span>⌕</span><input v-model="search" placeholderr="{{ t('evaluationsPage.records.search') }}" />
         </div>
-        <select v-model="filter" class="filter-select">
-          <option>Tümü</option>
-          <option>Olumlu</option>
-          <option>Kesinlikle olumlu</option>
-          <option>Kararsız</option>
-          <option>Olumsuz</option>
-          <option>Değerlendirme bekliyor</option>
+        <select :value="filter" class="filter-select" @change="filter = ($event.target as HTMLSelectElement).value">
+          <option>{{ t('evaluationsPage.filters.all') }}</option>
+          <option>{{ t('evaluationsPage.decisions.positive') }}</option>
+          <option>{{ t('evaluationsPage.decisions.strongPositive') }}</option>
+          <option>{{ t('evaluationsPage.decisions.uncertain') }}</option>
+          <option>{{ t('evaluationsPage.decisions.negative') }}</option>
+          <option>{{ t('evaluationsPage.decisions.waiting') }}</option>
         </select>
       </div>
 
@@ -192,12 +350,12 @@ function createEvaluation() {
         <table>
           <thead>
             <tr>
-              <th>ADAY</th>
-              <th>POZİSYON</th>
-              <th>PUAN</th>
-              <th>DEĞERLENDİREN</th>
-              <th>TARİH</th>
-              <th>KARAR</th>
+              <th>{{ t('evaluationsPage.table.candidate') }}</th>
+              <th>{{ t('evaluationsPage.table.position') }}</th>
+              <th>{{ t('evaluationsPage.table.score') }}</th>
+              <th>{{ t('evaluationsPage.table.evaluator') }}</th>
+              <th>{{ t('evaluationsPage.table.date') }}</th>
+              <th>{{ t('evaluationsPage.table.decision') }}</th>
               <th></th>
             </tr>
           </thead>
@@ -227,13 +385,13 @@ function createEvaluation() {
                           ? 'waiting'
                           : 'positive'
                   "
-                  >{{ item.recommendation }}</span
+                  >{{ recommendationLabel(item.recommendation) }}</span
                 >
               </td>
               <td><button class="more" @click.stop="selected = item">•••</button></td>
             </tr>
             <tr v-if="filtered.length === 0">
-              <td colspan="7" class="empty">Eşleşen değerlendirme bulunamadı.</td>
+              <td colspan="7" class="empty">{{ t('evaluationsPage.records.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -243,22 +401,25 @@ function createEvaluation() {
     <div v-if="selected" class="modal-backdrop" @click.self="selected = null">
       <section class="modal detail-modal">
         <button class="modal-close" @click="selected = null">×</button>
-        <div class="eyebrow">ADAY DEĞERLENDİRME RAPORU</div>
+        <div class="eyebrow">{{ t('evaluationsPage.detail.eyebrow') }}</div>
         <h2>{{ selected.name }}</h2>
         <p class="subtitle">{{ selected.position }} · {{ selected.date }}</p>
 
         <div class="overall-score">
           <strong :class="scoreClass(average(selected))">{{ average(selected) }}</strong>
-          <div><b>Genel değerlendirme puanı</b><span>100 üzerinden</span></div>
+          <div>
+            <b>{{ t('evaluationsPage.detail.overall') }}</b
+            ><span>{{ t('evaluationsPage.detail.outOf100') }}</span>
+          </div>
         </div>
 
-        <h3>Yetkinlik puanları</h3>
+        <h3>{{ t('evaluationsPage.detail.criteria') }}</h3>
         <div
           v-for="criterion in [
-            { label: 'Teknik bilgi', score: selected.technical },
-            { label: 'İletişim', score: selected.communication },
-            { label: 'Problem çözme', score: selected.problemSolving },
-            { label: 'Kültürel uyum', score: selected.culture },
+            { label: t('evaluationsPage.criteria.technical'), score: selected.technical },
+            { label: t('evaluationsPage.criteria.communication'), score: selected.communication },
+            { label: t('evaluationsPage.criteria.problemSolving'), score: selected.problemSolving },
+            { label: t('evaluationsPage.criteria.culture'), score: selected.culture },
           ]"
           :key="criterion.label"
           class="criterion"
@@ -271,104 +432,111 @@ function createEvaluation() {
         </div>
 
         <div class="detail-block">
-          <h3>Güçlü yönler</h3>
-          <p>{{ selected.strengths || 'Henüz not eklenmemiş.' }}</p>
+          <h3>{{ t('evaluationsPage.detail.strengths') }}</h3>
+          <p>{{ selected.strengths || t('evaluationsPage.detail.noNotes') }}</p>
         </div>
         <div class="detail-block">
-          <h3>Gelişim alanları</h3>
-          <p>{{ selected.improvements || 'Henüz not eklenmemiş.' }}</p>
+          <h3>{{ t('evaluationsPage.detail.improvements') }}</h3>
+          <p>{{ selected.improvements || t('evaluationsPage.detail.noNotes') }}</p>
         </div>
         <div class="detail-block">
-          <h3>Değerlendirme notu</h3>
-          <p>{{ selected.notes || 'Henüz not eklenmemiş.' }}</p>
+          <h3>{{ t('evaluationsPage.detail.notes') }}</h3>
+          <p>{{ selected.notes || t('evaluationsPage.detail.noNotes') }}</p>
         </div>
         <div class="detail-row">
-          <span>Değerlendiren</span><strong>{{ selected.interviewer }}</strong>
+          <span>{{ t('evaluationsPage.detail.evaluator') }}</span
+          ><strong>{{ selected.interviewer }}</strong>
         </div>
         <div class="detail-row">
-          <span>İşe alım önerisi</span><strong>{{ selected.recommendation }}</strong>
+          <span>{{ t('evaluationsPage.detail.recommendation') }}</span
+          ><strong>{{ recommendationLabel(selected.recommendation) }}</strong>
         </div>
-        <button class="button button-primary full" @click="selected = null">Kapat</button>
+        <button class="button button-primary full" @click="selected = null">{{ t('evaluationsPage.close') }}</button>
       </section>
     </div>
 
     <div v-if="showForm" class="modal-backdrop" @click.self="showForm = false">
       <form class="modal form-modal" @submit.prevent="createEvaluation">
         <button type="button" class="modal-close" @click="showForm = false">×</button>
-        <div class="eyebrow">YENİ DEĞERLENDİRME</div>
-        <h2>Adayı değerlendir</h2>
-        <p class="subtitle">Her yetkinliği 1 ile 5 arasında puanlayın.</p>
+        <div class="eyebrow">{{ t('evaluationsPage.form.eyebrow') }}</div>
+        <h2>{{ t('evaluationsPage.form.title') }}</h2>
+        <p class="subtitle">{{ t('evaluationsPage.form.subtitle') }}</p>
 
-        <label
-          >Aday seçin
-          <select v-model.number="form.candidateId" required>
-            <option :value="null" disabled>Aday seçin</option>
-            <option v-for="candidate in candidates" :key="candidate.id" :value="candidate.id">
-              {{ candidate.name }} — {{ candidate.email }}
+        <label>
+          {{ t('evaluationsPage.form.application') }}
+          <select v-model.number="form.applicationId" required>
+            <option :value="null" disabled>{{ t('evaluationsPage.form.application') }}</option>
+            <option v-for="application in applicationOptions" :key="application.id" :value="application.id">
+              {{ application.name }} — {{ application.position }}
             </option>
           </select>
         </label>
 
-        <label
-          >Pozisyon
-          <input :value="selectedCandidate?.position ?? ''" readonly placeholder="Önce aday seçin" />
+        <label>
+          Pozisyon
+          <input
+            :value="selectedApplication?.position ?? ''"
+            readonly
+            placeholder="{{ t('evaluationsPage.form.chooseFirst') }}"
+          />
         </label>
 
-        <label>Değerlendiren kişi<input v-model="form.interviewer" required placeholder="Ad Soyad" /></label>
+        <p class="subtitle">{{ t('evaluationsPage.form.signedInUser') }}</p>
 
         <div class="rating-section">
-          <h3>Yetkinlik puanları</h3>
+          <h3>{{ t('evaluationsPage.detail.criteria') }}</h3>
           <label
             v-for="criterion in [
-              { key: 'technical', label: 'Teknik bilgi' },
-              { key: 'communication', label: 'İletişim' },
-              { key: 'problemSolving', label: 'Problem çözme' },
-              { key: 'culture', label: 'Kültürel uyum' },
+              { key: 'technical', label: t('evaluationsPage.criteria.technical') },
+              { key: 'communication', label: t('evaluationsPage.criteria.communication') },
+              { key: 'problemSolving', label: t('evaluationsPage.criteria.problemSolving') },
+              { key: 'culture', label: t('evaluationsPage.criteria.culture') },
             ]"
             :key="criterion.key"
             class="rating-row"
           >
             <span>{{ criterion.label }}</span>
             <select v-model.number="form[criterion.key as keyof typeof form]">
-              <option :value="1">1 - Zayıf</option>
-              <option :value="2">2 - Gelişmeli</option>
-              <option :value="3">3 - Orta</option>
-              <option :value="4">4 - İyi</option>
-              <option :value="5">5 - Çok iyi</option>
+              <option :value="1">1 - {{ t('evaluationsPage.ratings.weak') }}</option>
+              <option :value="2">2 - {{ t('evaluationsPage.ratings.needsWork') }}</option>
+              <option :value="3">3 - {{ t('evaluationsPage.ratings.average') }}</option>
+              <option :value="4">4 - {{ t('evaluationsPage.ratings.good') }}</option>
+              <option :value="5">5 - {{ t('evaluationsPage.ratings.excellent') }}</option>
             </select>
           </label>
         </div>
 
         <label
-          >Güçlü yönler<textarea v-model="form.strengths" rows="2" placeholder="Adayın güçlü olduğu alanlar..." />
-        </label>
-        <label
-          >Gelişim alanları<textarea
-            v-model="form.improvements"
+          >{{ t('evaluationsPage.form.strengths')
+          }}<textarea
+            v-model="form.strengths"
             rows="2"
-            placeholder="Geliştirmesi gereken konular..."
+            placeholder="{{ t('evaluationsPage.form.strengthsPlaceholder') }}"
           />
         </label>
-        <label>Değerlendirme notu<textarea v-model="form.notes" rows="3" placeholder="Görüşme notları..." /></label>
         <label
-          >İşe alım önerisi<select v-model="form.recommendation">
-            <option>Değerlendirme bekliyor</option>
-            <option>Kesinlikle olumlu</option>
-            <option>Olumlu</option>
-            <option>Kararsız</option>
-            <option>Olumsuz</option>
-          </select></label
-        >
-
+          >{{ t('evaluationsPage.form.improvements')
+          }}<textarea
+            v-model="form.improvements"
+            rows="2"
+            placeholder="{{ t('evaluationsPage.form.improvementsPlaceholder') }}"
+          />
+        </label>
+        <label
+          >{{ t('evaluationsPage.form.notes')
+          }}<textarea v-model="form.notes" rows="3" placeholder="{{ t('evaluationsPage.form.notesPlaceholder') }}" />
+        </label>
         <div class="modal-actions">
-          <button type="button" class="button button-light" @click="showForm = false">Vazgeç</button
-          ><button type="submit" class="button button-primary">Değerlendirmeyi kaydet</button>
+          <button type="button" class="button button-light" @click="showForm = false">
+            {{ t('evaluationsPage.form.cancel') }}</button
+          ><button type="submit" class="button button-primary" :disabled="saving">
+            {{ saving ? t('evaluationsPage.form.saving') : t('evaluationsPage.form.submit') }}
+          </button>
         </div>
       </form>
     </div>
   </main>
 </template>
-
 <style scoped>
 .page {
   padding: 8px 4px 32px;
@@ -380,6 +548,14 @@ function createEvaluation() {
   align-items: center;
   gap: 20px;
   margin-bottom: 25px;
+}
+.error-message {
+  padding: 12px 15px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: #ffe9e9;
+  color: #c33;
+  font-size: 12px;
 }
 .eyebrow {
   font-size: 10px;

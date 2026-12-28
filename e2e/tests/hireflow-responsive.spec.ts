@@ -34,9 +34,8 @@ for (const path of pages) {
       `${path}: belge genişliği ekranı aşıyor. ${JSON.stringify(dimensions)}`,
     ).toBeLessThanOrEqual(dimensions.viewport + 1)
 
-    expect(
-      dimensions.body,
-      `${path}: sayfa gövdesi ekranı aşıyor. ${JSON.stringify(dimensions)}`,
-    ).toBeLessThanOrEqual(dimensions.viewport + 1)
+    expect(dimensions.body, `${path}: sayfa gövdesi ekranı aşıyor. ${JSON.stringify(dimensions)}`).toBeLessThanOrEqual(
+      dimensions.viewport + 1,
+    )
   })
 }

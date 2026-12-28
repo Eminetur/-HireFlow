@@ -1,30 +1,62 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useForm, useToast } from 'vuestic-ui'
-import { validators } from '../../services/utils'
+import { useI18n } from 'vue-i18n'
+import { useToast } from 'vuestic-ui'
+import { register } from '../../services/auth'
 
+const { t } = useI18n()
 const router = useRouter()
-const { validate } = useForm('form')
 const { init } = useToast()
+const loading = ref(false)
 
 const form = reactive({
-  name: '',
+  company_name: '',
+  full_name: '',
   email: '',
   password: '',
   confirmPassword: '',
 })
 
-const submit = () => {
-  if (!validate()) return
+const submit = async () => {
+  if (loading.value) return
 
-  if (form.password !== form.confirmPassword) {
-    init({ message: 'Şifreler birbiriyle eşleşmiyor.', color: 'danger' })
+  if (!form.company_name.trim() || !form.full_name.trim() || !form.email.trim() || !form.password) {
+    init({ message: t('signupPage.completeFields'), color: 'danger' })
     return
   }
 
-  init({ message: 'Demo kayıt işlemi tamamlandı.', color: 'success' })
-  router.push({ name: 'dashboard' })
+  if (form.password.length < 8) {
+    init({
+      message: t('signupPage.passwordLength', { count: form.password.length }),
+      color: 'danger',
+    })
+    return
+  }
+
+  if (form.password !== form.confirmPassword) {
+    init({ message: t('signupPage.passwordMismatch'), color: 'danger' })
+    return
+  }
+
+  loading.value = true
+  try {
+    await register({
+      company_name: form.company_name.trim(),
+      full_name: form.full_name.trim(),
+      email: form.email.trim(),
+      password: form.password,
+    })
+    init({ message: t('signupPage.success'), color: 'success' })
+    await router.push({ name: 'dashboard' })
+  } catch (error) {
+    init({
+      message: error instanceof Error ? error.message : t('signupPage.error'),
+      color: 'danger',
+    })
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -37,40 +69,77 @@ const submit = () => {
         >
           H
         </div>
-        <h1 class="mt-5 text-3xl font-bold">HireFlow'a Katılın</h1>
-        <p class="mt-2 text-sm text-secondary">Hesabınızı oluşturun ve işe alım süreçlerinizi yönetin.</p>
+        <h1 class="mt-5 text-3xl font-bold">{{ t('signupPage.title') }}</h1>
+        <p class="mt-2 text-sm text-secondary">{{ t('signupPage.description') }}</p>
       </div>
 
-      <VaForm ref="form" class="space-y-4" @submit.prevent="submit">
-        <VaInput v-model="form.name" label="Ad Soyad" placeholder="Adınız Soyadınız" :rules="[validators.required]" />
-        <VaInput
-          v-model="form.email"
-          label="E-posta"
-          placeholder="ornek@sirket.com"
-          type="email"
-          :rules="[validators.required, validators.email]"
-        />
-        <VaInput
-          v-model="form.password"
-          label="Şifre"
-          type="password"
-          placeholder="Şifrenizi oluşturun"
-          :rules="[validators.required]"
-        />
-        <VaInput
-          v-model="form.confirmPassword"
-          label="Şifre Tekrarı"
-          type="password"
-          placeholder="Şifrenizi tekrar girin"
-          :rules="[validators.required]"
-        />
-
-        <VaButton type="submit" block size="large">Hesap Oluştur</VaButton>
-      </VaForm>
+      <form class="space-y-4" @submit.prevent="submit">
+        <div>
+          <label class="mb-1 block text-sm font-medium">{{ t('signupPage.company') }}</label>
+          <input
+            v-model="form.company_name"
+            type="text"
+            required
+            class="w-full rounded-lg border border-backgroundBorder bg-backgroundPrimary px-4 py-3"
+            :placeholder="t('signupPage.companyPlaceholder')"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium">{{ t('signupPage.fullName') }}</label>
+          <input
+            v-model="form.full_name"
+            type="text"
+            required
+            class="w-full rounded-lg border border-backgroundBorder bg-backgroundPrimary px-4 py-3"
+            :placeholder="t('signupPage.namePlaceholder')"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium">{{ t('signupPage.email') }}</label>
+          <input
+            v-model="form.email"
+            type="email"
+            required
+            class="w-full rounded-lg border border-backgroundBorder bg-backgroundPrimary px-4 py-3"
+            placeholder="you@company.com"
+          />
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium">{{ t('signupPage.password') }}</label>
+          <input
+            v-model="form.password"
+            type="password"
+            required
+            minlength="8"
+            autocomplete="new-password"
+            class="w-full rounded-lg border border-backgroundBorder bg-backgroundPrimary px-4 py-3"
+            :placeholder="t('signupPage.passwordPlaceholder')"
+          />
+          <p class="mt-1 text-xs text-secondary">
+            {{ t('signupPage.passwordCount', { count: form.password.length }) }}
+          </p>
+        </div>
+        <div>
+          <label class="mb-1 block text-sm font-medium">{{ t('signupPage.confirmPassword') }}</label>
+          <input
+            v-model="form.confirmPassword"
+            type="password"
+            required
+            autocomplete="new-password"
+            class="w-full rounded-lg border border-backgroundBorder bg-backgroundPrimary px-4 py-3"
+            :placeholder="t('signupPage.confirmPlaceholder')"
+          />
+        </div>
+        <VaButton type="submit" block size="large" :loading="loading" :disabled="loading">
+          {{ t('signupPage.submit') }}
+        </VaButton>
+      </form>
 
       <p class="mt-6 text-center text-sm text-secondary">
-        Zaten hesabınız var mı?
-        <RouterLink :to="{ name: 'login' }" class="font-semibold text-primary">Giriş Yap</RouterLink>
+        {{ t('signupPage.hasAccount') }}
+        <RouterLink :to="{ name: 'login' }" class="font-semibold text-primary hover:underline">
+          {{ t('signupPage.signIn') }}
+        </RouterLink>
       </p>
     </div>
   </div>

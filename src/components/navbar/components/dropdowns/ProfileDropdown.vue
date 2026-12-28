@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../../../../stores/user-store'
+import { logout as clearAuthSession } from '../../../../services/auth'
 
 const router = useRouter()
 const userStore = useUserStore()
+const { t } = useI18n()
 
 const initials = userStore.userName
   .split(' ')
@@ -16,8 +19,9 @@ const navigate = (name: string) => {
   router.push({ name })
 }
 
-const logout = () => {
-  router.push({ name: 'login' })
+const handleLogout = async () => {
+  clearAuthSession()
+  await router.replace({ name: 'login' })
 }
 </script>
 
@@ -26,7 +30,7 @@ const logout = () => {
     <template #anchor>
       <button
         class="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-sm font-bold text-white transition hover:opacity-80"
-        aria-label="Kullanıcı menüsünü aç"
+        :aria-label="t('profileMenu.open')"
       >
         {{ initials }}
       </button>
@@ -43,7 +47,7 @@ const logout = () => {
         @click="navigate('profile')"
       >
         <VaIcon name="mso-person" />
-        Profilim
+        {{ t('profileMenu.profile') }}
       </button>
 
       <button
@@ -51,7 +55,7 @@ const logout = () => {
         @click="navigate('about')"
       >
         <VaIcon name="mso-info" />
-        HireFlow Hakkında
+        {{ t('profileMenu.about') }}
       </button>
 
       <button
@@ -59,17 +63,17 @@ const logout = () => {
         @click="navigate('settings')"
       >
         <VaIcon name="mso-settings" />
-        Ayarlar
+        {{ t('profileMenu.settings') }}
       </button>
 
       <div class="my-1 border-t border-gray-200"></div>
 
       <button
         class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm text-danger hover:bg-backgroundSecondary"
-        @click="logout"
+        @click="handleLogout"
       >
         <VaIcon name="mso-logout" />
-        Çıkış Yap
+        {{ t('profileMenu.logout') }}
       </button>
     </VaDropdownContent>
   </VaDropdown>

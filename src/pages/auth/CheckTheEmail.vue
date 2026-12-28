@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 const router = useRouter()
 </script>
 
@@ -9,14 +12,11 @@ const router = useRouter()
       <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
         <VaIcon name="mso-mark-email-read" color="success" size="36px" />
       </div>
-
-      <h1 class="mt-6 text-3xl font-bold">E-postanızı kontrol edin</h1>
-      <p class="mt-4 leading-7 text-secondary">
-        Şifre yenileme talebiniz alındı. Gerçek e-posta gönderimi henüz etkin değil. Backend entegrasyonunda bu adım
-        tamamlanacaktır.
-      </p>
-
-      <VaButton class="mt-8 w-full" @click="router.push({ name: 'login' })"> Giriş Ekranına Dön </VaButton>
+      <h1 class="mt-6 text-3xl font-bold">{{ t('checkEmailPage.title') }}</h1>
+      <p class="mt-4 leading-7 text-secondary">{{ t('checkEmailPage.description') }}</p>
+      <VaButton class="mt-8 w-full" @click="router.push({ name: 'login' })">
+        {{ t('checkEmailPage.back') }}
+      </VaButton>
     </div>
   </div>
 </template>

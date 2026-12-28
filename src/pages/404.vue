@@ -1,30 +1,28 @@
-<script lang="ts" setup>
+<script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import VuesticLogo from '../components/VuesticLogo.vue'
 import NotFoundImage from '../components/NotFoundImage.vue'
+
+const { t } = useI18n()
 </script>
 
 <template>
-  <div class="flex flex-col justify-between h-screen items-center bg-[var(--va-background-secondary)]">
+  <div class="flex h-screen flex-col items-center justify-between bg-[var(--va-background-secondary)]">
     <RouterLink to="/">
       <VuesticLogo :gradient="false" class="my-8 h-5" />
     </RouterLink>
 
-    <div class="flex flex-col items-center gap-6 px-4 my-8">
+    <div class="my-8 flex flex-col items-center gap-6 px-4">
       <NotFoundImage />
-      <h1 class="va-h1 text-center sm:text-5xl text-4xl">Page not found</h1>
-
-      <p class="text-center">
-        The page you are looking for might have been removed had its name changed or is temporarily unavailable.
-      </p>
-
-      <div class="flex flex-col sm:flex-row gap-4">
-        <VaButton to="/">Go to homepage</VaButton>
-        <VaButton href="https://github.com/epicmaxco/vuestic-admin/issues/new" preset="secondary" target="_blank"
-          >Create a GitHub issue
+      <h1 class="va-h1 text-center text-4xl sm:text-5xl">{{ t('notFoundPage.title') }}</h1>
+      <p class="text-center">{{ t('notFoundPage.description') }}</p>
+      <div class="flex flex-col gap-4 sm:flex-row">
+        <VaButton to="/">{{ t('notFoundPage.home') }}</VaButton>
+        <VaButton href="https://github.com/epicmaxco/vuestic-admin/issues/new" preset="secondary" target="_blank">
+          {{ t('notFoundPage.issue') }}
         </VaButton>
       </div>
     </div>
-
     <div />
   </div>
 </template>

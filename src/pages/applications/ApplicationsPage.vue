@@ -1,40 +1,195 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore, type Application, type Stage } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api } from '../../services/hireflow'
 
-const store = useHireFlowStore()
-const stages: Stage[] = ['Yeni', 'İncelemede', 'Mülakat', 'Teklif', 'İşe Alındı']
-const applications = computed(() => store.applications)
-const candidates = computed(() => store.candidates)
-const newApplication = ref({ candidateId: null as number | null })
+const { t, locale } = useI18n()
+
+type Stage = 'Yeni' | 'İncelemede' | 'Mülakat' | 'Değerlendirme' | 'Teklif' | 'İşe Alındı' | 'Reddedildi'
+type ApplicationStatus = 'new' | 'screening' | 'interview' | 'assessment' | 'offer' | 'hired' | 'rejected'
+
+interface ApplicationCard {
+  id: number
+  candidateId: number
+  jobId: number
+  name: string
+  email: string
+  position: string
+  initials: string
+  color: string
+  date: string
+  score: number | null
+  stage: Stage
+  source: string | null
+}
+
+const stages: Stage[] = ['Yeni', 'İncelemede', 'Mülakat', 'Değerlendirme', 'Teklif', 'İşe Alındı', 'Reddedildi']
+
+const statusToStage: Record<ApplicationStatus, Stage> = {
+  new: 'Yeni',
+  screening: 'İncelemede',
+  interview: 'Mülakat',
+  assessment: 'Değerlendirme',
+  offer: 'Teklif',
+  hired: 'İşe Alındı',
+  rejected: 'Reddedildi',
+}
+
+const stageToStatus: Record<Stage, ApplicationStatus> = {
+  Yeni: 'new',
+  İncelemede: 'screening',
+  Mülakat: 'interview',
+  Değerlendirme: 'assessment',
+  Teklif: 'offer',
+  'İşe Alındı': 'hired',
+  Reddedildi: 'rejected',
+}
+
+const stageLabel = (stage: Stage) => {
+  const keys: Record<Stage, string> = {
+    Yeni: 'stages.new',
+    İncelemede: 'stages.screening',
+    Mülakat: 'stages.interview',
+    Değerlendirme: 'stages.assessment',
+    Teklif: 'stages.offer',
+    'İşe Alındı': 'stages.hired',
+    Reddedildi: 'stages.rejected',
+  }
+  return t(`applicationsPage.${keys[stage]}`)
+}
+
+const applications = ref<ApplicationCard[]>([])
+const candidates = ref<Awaited<ReturnType<typeof api.candidates>>>([])
+const jobs = ref<Awaited<ReturnType<typeof api.jobs>>>([])
+
+const loading = ref(false)
+const saving = ref(false)
+const errorMessage = ref('')
+const search = ref('')
+const draggedId = ref<number | null>(null)
+const selected = ref<ApplicationCard | null>(null)
+const showModal = ref(false)
+
+const newApplication = ref({
+  candidateId: null as number | null,
+  jobId: null as number | null,
+})
+
 const selectedCandidate = computed(
   () => candidates.value.find((candidate) => candidate.id === newApplication.value.candidateId) ?? null,
 )
-const search = ref('')
-const draggedId = ref<number | null>(null)
-const selected = ref<Application | null>(null)
-const showModal = ref(false)
 
-const filteredApplications = computed(() =>
-  applications.value.filter((item) =>
-    `${item.name} ${item.position} ${item.email}`
-      .toLocaleLowerCase('tr')
-      .includes(search.value.toLocaleLowerCase('tr')),
-  ),
+const publishedJobs = computed(() => jobs.value.filter((job) => job.status === 'published'))
+
+const filteredApplications = computed(() => {
+  const language = locale.value === 'tr' ? 'tr-TR' : 'en-GB'
+  const query = search.value.toLocaleLowerCase(language)
+
+  return applications.value.filter((item) =>
+    `${item.name} ${item.position} ${item.email}`.toLocaleLowerCase(language).includes(query),
+  )
+})
+
+const reviewCount = computed(
+  () => applications.value.filter((item) => ['Yeni', 'İncelemede'].includes(item.stage)).length,
 )
+
+const interviewCount = computed(
+  () => applications.value.filter((item) => ['Mülakat', 'Değerlendirme'].includes(item.stage)).length,
+)
+
+const hiredCount = computed(() => applications.value.filter((item) => item.stage === 'İşe Alındı').length)
 
 function stageItems(stage: Stage) {
   return filteredApplications.value.filter((item) => item.stage === stage)
 }
 
-function moveApplication(id: number, stage: Stage) {
-  if (!stages.includes(stage)) return
+function initialsOf(name: string) {
+  const language = locale.value === 'tr' ? 'tr-TR' : 'en-GB'
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toLocaleUpperCase(language))
+    .join('')
+}
 
-  store.moveApplication(id, stage)
-  draggedId.value = null
+function colorOf(id: number) {
+  return ['purple', 'blue', 'pink', 'orange', 'green'][id % 5]
+}
 
-  if (selected.value?.id === id) {
-    selected.value = applications.value.find((item) => item.id === id) ?? null
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat(locale.value === 'tr' ? 'tr-TR' : 'en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(value))
+}
+
+function mapApplication(application: Awaited<ReturnType<typeof api.applications>>[number]): ApplicationCard {
+  const candidate = candidates.value.find((item) => item.id === application.candidate_id)
+  const job = jobs.value.find((item) => item.id === application.job_id)
+  const fullName = candidate?.full_name ?? `${t('applicationsPage.candidateFallback')} #${application.candidate_id}`
+
+  return {
+    id: application.id,
+    candidateId: application.candidate_id,
+    jobId: application.job_id,
+    name: fullName,
+    email: candidate?.email ?? t('applicationsPage.noEmail'),
+    position: job?.title ?? `${t('applicationsPage.jobFallback')} #${application.job_id}`,
+    initials: initialsOf(fullName),
+    color: colorOf(application.candidate_id),
+    date: formatDate(application.applied_at),
+    score: null,
+    stage: statusToStage[application.status as ApplicationStatus] ?? 'Yeni',
+    source: application.source,
+  }
+}
+
+async function loadData() {
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    const [candidateData, jobData, applicationData] = await Promise.all([
+      api.candidates(),
+      api.jobs(),
+      api.applications(),
+    ])
+
+    candidates.value = candidateData
+    jobs.value = jobData
+    applications.value = applicationData.map(mapApplication)
+
+    if (selected.value) {
+      selected.value = applications.value.find((item) => item.id === selected.value?.id) ?? null
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('applicationsPage.loadError')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function moveApplication(id: number, stage: Stage) {
+  const item = applications.value.find((application) => application.id === id)
+  if (!item || !stageToStatus[stage]) return
+
+  const newStatus = stageToStatus[stage]
+  const oldStage = item.stage
+
+  if (oldStage === stage) return
+
+  errorMessage.value = ''
+
+  try {
+    await api.updateApplicationStatus(id, newStatus)
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('applicationsPage.updateError')
+  } finally {
+    draggedId.value = null
   }
 }
 
@@ -53,73 +208,103 @@ function handleDrop(event: DragEvent, stage: Stage) {
   const transferredId = Number(event.dataTransfer?.getData('text/plain'))
   const id = Number.isFinite(transferredId) && transferredId > 0 ? transferredId : draggedId.value
 
-  if (id !== null) moveApplication(id, stage)
+  if (id !== null) void moveApplication(id, stage)
 }
 
-function addApplication() {
+async function addApplication() {
   const candidate = selectedCandidate.value
-  if (!candidate) return
+  const jobId = newApplication.value.jobId
 
-  store.addApplication({
-    candidateId: candidate.id,
-    name: candidate.name,
-    email: candidate.email,
-    position: candidate.position,
-    initials: candidate.initials,
-    color: candidate.color ?? '#7c6cf2',
-  })
+  if (!candidate || !jobId) {
+    errorMessage.value = t('applicationsPage.selectRequired')
+    return
+  }
 
-  newApplication.value = { candidateId: null }
-  showModal.value = false
+  saving.value = true
+  errorMessage.value = ''
+
+  try {
+    await api.createApplication({
+      candidate_id: candidate.id,
+      job_id: jobId,
+      source: 'Panel',
+    })
+
+    newApplication.value = { candidateId: null, jobId: null }
+    showModal.value = false
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('applicationsPage.createError')
+  } finally {
+    saving.value = false
+  }
 }
+
+function openCreateModal() {
+  errorMessage.value = ''
+  newApplication.value = { candidateId: null, jobId: null }
+  showModal.value = true
+}
+
+onMounted(loadData)
 </script>
 
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">İŞE ALIM SÜRECİ</div>
-        <h1>Başvurular</h1>
-        <p class="subtitle">Adayların işe alım sürecindeki ilerlemesini tek panodan yönetin.</p>
+        <div class="eyebrow">{{ t('applicationsPage.eyebrow') }}</div>
+        <h1>{{ t('applicationsPage.title') }}</h1>
+        <p class="subtitle">{{ t('applicationsPage.subtitle') }}</p>
       </div>
-      <button class="button button-primary" @click="showModal = true">＋ Başvuru ekle</button>
+      <button class="button button-primary" @click="openCreateModal">
+        ＋ {{ t('applicationsPage.addApplication') }}
+      </button>
     </header>
+
+    <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
+    <p v-if="loading" class="loading-message">{{ t('applicationsPage.loading') }}</p>
 
     <section class="summary">
       <article class="summary-card">
         <span class="summary-icon purple">▤</span>
         <div>
-          <small>Toplam başvuru</small><strong>{{ applications.length }}</strong>
+          <small>{{ t('applicationsPage.totalApplications') }}</small>
+          <strong>{{ applications.length }}</strong>
         </div>
       </article>
       <article class="summary-card">
         <span class="summary-icon blue">◷</span>
         <div>
-          <small>İnceleme bekleyen</small
-          ><strong>{{ applications.filter((a) => a.stage === 'Yeni' || a.stage === 'İncelemede').length }}</strong>
+          <small>{{ t('applicationsPage.awaitingReview') }}</small>
+          <strong>{{ reviewCount }}</strong>
         </div>
       </article>
       <article class="summary-card">
         <span class="summary-icon orange">◎</span>
         <div>
-          <small>Mülakat aşamasında</small
-          ><strong>{{ applications.filter((a) => a.stage === 'Mülakat').length }}</strong>
+          <small>{{ t('applicationsPage.inInterview') }}</small>
+          <strong>{{ interviewCount }}</strong>
         </div>
       </article>
       <article class="summary-card">
         <span class="summary-icon green">✓</span>
         <div>
-          <small>İşe alınan</small><strong>{{ applications.filter((a) => a.stage === 'İşe Alındı').length }}</strong>
+          <small>{{ t('applicationsPage.hired') }}</small>
+          <strong>{{ hiredCount }}</strong>
         </div>
       </article>
     </section>
 
     <section class="board-toolbar">
       <div>
-        <h2>İşe alım panosu</h2>
-        <p>Sürükle ve bırak yöntemiyle başvuruların aşamasını değiştir.</p>
+        <h2>{{ t('applicationsPage.boardTitle') }}</h2>
+        <p>{{ t('applicationsPage.boardDescription') }}</p>
       </div>
-      <div class="search-box"><span>⌕</span><input v-model="search" placeholder="Aday veya pozisyon ara..." /></div>
+      <div class="search-box">
+        <span>⌕</span>
+        <input v-model="search" :placeholder="t('applicationsPage.searchPlaceholder')" />
+      </div>
     </section>
 
     <section class="board">
@@ -133,7 +318,7 @@ function addApplication() {
         <div class="column-heading">
           <div class="column-title">
             <span class="stage-dot" :class="'stage-' + index"></span>
-            <strong>{{ stage }}</strong>
+            <strong>{{ stageLabel(stage) }}</strong>
             <span class="count">{{ stageItems(stage).length }}</span>
           </div>
           <span class="column-menu">•••</span>
@@ -159,19 +344,21 @@ function addApplication() {
             <div class="card-bottom">
               <span class="date">◷ {{ item.date }}</span>
               <span v-if="item.score" class="score">★ {{ item.score }}</span>
-              <span v-else class="score pending">Yeni</span>
+              <span v-else class="score pending">{{ t('applicationsPage.newLabel') }}</span>
             </div>
           </article>
-          <div v-if="stageItems(stage).length === 0" class="empty-column">Bu aşamada başvuru yok</div>
+          <div v-if="stageItems(stage).length === 0" class="empty-column">
+            {{ t('applicationsPage.emptyStage') }}
+          </div>
         </div>
-        <button class="add-card" @click="showModal = true">＋ Başvuru ekle</button>
+        <button class="add-card" @click="openCreateModal">＋ {{ t('applicationsPage.addApplication') }}</button>
       </div>
     </section>
 
     <div v-if="selected" class="modal-backdrop" @click.self="selected = null">
       <section class="modal">
         <button class="modal-close" @click="selected = null">×</button>
-        <div class="eyebrow">BAŞVURU DETAYI</div>
+        <div class="eyebrow">{{ t('applicationsPage.detailTitle') }}</div>
         <div class="detail-person">
           <span class="avatar large purple">{{ selected.initials }}</span>
           <div>
@@ -180,15 +367,18 @@ function addApplication() {
           </div>
         </div>
         <div class="detail-row">
-          <span>E-posta</span><strong>{{ selected.email }}</strong>
+          <span>{{ t('applicationsPage.email') }}</span>
+          <strong>{{ selected.email }}</strong>
         </div>
         <div class="detail-row">
-          <span>Başvuru tarihi</span><strong>{{ selected.date }}</strong>
+          <span>{{ t('applicationsPage.applicationDate') }}</span>
+          <strong>{{ selected.date }}</strong>
         </div>
         <div class="detail-row">
-          <span>Değerlendirme puanı</span><strong>{{ selected.score || 'Henüz değerlendirilmedi' }}</strong>
+          <span>{{ t('applicationsPage.evaluationScore') }}</span>
+          <strong>{{ selected.score || t('applicationsPage.notEvaluated') }}</strong>
         </div>
-        <label class="stage-label">Başvuru aşaması</label>
+        <label class="stage-label">{{ t('applicationsPage.applicationStage') }}</label>
         <select
           class="stage-select"
           :value="selected.stage"
@@ -201,30 +391,54 @@ function addApplication() {
             }
           "
         >
-          <option v-for="stage in stages" :key="stage">{{ stage }}</option>
+          <option v-for="stage in stages" :key="stage" :value="stage">
+            {{ stageLabel(stage) }}
+          </option>
         </select>
-        <button class="button button-primary full" @click="selected = null">Kapat</button>
+        <button class="button button-primary full" @click="selected = null">
+          {{ t('applicationsPage.close') }}
+        </button>
       </section>
     </div>
 
     <div v-if="showModal" class="modal-backdrop" @click.self="showModal = false">
       <form class="modal" @submit.prevent="addApplication">
         <button type="button" class="modal-close" @click="showModal = false">×</button>
-        <div class="eyebrow">YENİ BAŞVURU</div>
-        <h2>Başvuru ekle</h2>
-        <p class="subtitle">Aday bilgilerini girerek işe alım sürecini başlat.</p>
-        <label
-          >Aday seç
+        <div class="eyebrow">{{ t('applicationsPage.newApplication') }}</div>
+        <h2>{{ t('applicationsPage.addApplication') }}</h2>
+        <p class="subtitle">{{ t('applicationsPage.createDescription') }}</p>
+
+        <label>
+          {{ t('applicationsPage.selectCandidate') }}
           <select v-model.number="newApplication.candidateId" required>
-            <option :value="null" disabled>Aday seçin</option>
+            <option :value="null" disabled>{{ t('applicationsPage.chooseCandidate') }}</option>
             <option v-for="candidate in candidates" :key="candidate.id" :value="candidate.id">
-              {{ candidate.name }} — {{ candidate.email }}
+              {{ candidate.full_name }} — {{ candidate.email }}
             </option>
           </select>
         </label>
+
+        <label>
+          {{ t('applicationsPage.selectJob') }}
+          <select v-model.number="newApplication.jobId" required>
+            <option :value="null" disabled>{{ t('applicationsPage.choosePublishedJob') }}</option>
+            <option v-for="job in publishedJobs" :key="job.id" :value="job.id">
+              {{ job.title }}
+            </option>
+          </select>
+        </label>
+
+        <p v-if="publishedJobs.length === 0" class="loading-message">
+          {{ t('applicationsPage.noPublishedJobs') }}
+        </p>
+
         <div class="modal-actions">
-          <button type="button" class="button button-light" @click="showModal = false">Vazgeç</button
-          ><button type="submit" class="button button-primary">Başvuru oluştur</button>
+          <button type="button" class="button button-light" @click="showModal = false">
+            {{ t('applicationsPage.cancel') }}
+          </button>
+          <button type="submit" class="button button-primary" :disabled="saving || publishedJobs.length === 0">
+            {{ saving ? t('applicationsPage.saving') : t('applicationsPage.createApplication') }}
+          </button>
         </div>
       </form>
     </div>
@@ -232,6 +446,25 @@ function addApplication() {
 </template>
 
 <style scoped>
+.error-message {
+  color: #d34b4b;
+  background: #fff0f0;
+  border: 1px solid #ffd4d4;
+  border-radius: 8px;
+  padding: 10px 13px;
+  margin: 0 0 14px;
+  font-size: 12px;
+}
+.loading-message {
+  color: var(--va-text-secondary);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .page {
   padding: 8px 4px 32px;
   color: var(--va-text-primary);
@@ -361,7 +594,7 @@ h1 {
 }
 .board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(210px, 1fr));
+  grid-template-columns: repeat(7, minmax(210px, 1fr));
   gap: 13px;
   overflow-x: auto;
   padding-bottom: 12px;
@@ -643,7 +876,7 @@ h1 {
     width: 100%;
   }
   .board {
-    grid-template-columns: repeat(5, 230px);
+    grid-template-columns: repeat(7, 230px);
   }
 }
 </style>

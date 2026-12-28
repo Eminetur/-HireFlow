@@ -22,7 +22,7 @@ for (const item of pages) {
   test(`${item.title} sayfası açılıyor`, async ({ page }) => {
     const pageErrors: string[] = []
 
-    page.on('pageerror', error => {
+    page.on('pageerror', (error) => {
       if (error.message.includes('ResizeObserver loop completed with undelivered notifications')) {
         return
       }

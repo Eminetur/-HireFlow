@@ -1,93 +1,104 @@
-import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AuthLayout from '../layouts/AuthLayout.vue'
 import AppLayout from '../layouts/AppLayout.vue'
+import { getCurrentUser } from '../services/auth'
 
 const routes: Array<RouteRecordRaw> = [
   {
     path: '/',
     component: AppLayout,
     redirect: { name: 'dashboard' },
+    meta: { requiresAuth: true },
     children: [
       {
         name: 'dashboard',
         path: 'dashboard',
         component: () => import('../pages/admin/dashboard/Dashboard.vue'),
-        meta: { title: 'Genel Bakış' },
+        meta: { title: 'menu.dashboard' },
       },
       {
         name: 'jobs',
         path: 'jobs',
         component: () => import('../pages/jobs/JobsPage.vue'),
-        meta: { title: 'İş İlanları' },
+        meta: { title: 'menu.jobs' },
       },
       {
         name: 'candidates',
         path: 'candidates',
         component: () => import('../pages/candidates/CandidatesPage.vue'),
-        meta: { title: 'Adaylar' },
+        meta: { title: 'menu.candidates' },
       },
       {
         name: 'applications',
         path: 'applications',
         component: () => import('../pages/applications/ApplicationsPage.vue'),
-        meta: { title: 'Başvurular' },
+        meta: { title: 'menu.applications' },
       },
       {
         name: 'interviews',
         path: 'interviews',
         component: () => import('../pages/interviews/InterviewsPage.vue'),
-        meta: { title: 'Mülakat Takvimi' },
+        meta: { title: 'menu.interviews' },
       },
       {
         name: 'evaluations',
         path: 'evaluations',
         component: () => import('../pages/evaluations/EvaluationsPage.vue'),
-        meta: { title: 'Değerlendirmeler' },
+        meta: { title: 'menu.evaluations' },
       },
       {
         name: 'departments',
         path: 'departments',
         component: () => import('../pages/departments/DepartmentsPage.vue'),
-        meta: { title: 'Departmanlar' },
+        meta: { title: 'menu.departments' },
       },
       {
         name: 'reports',
         path: 'reports',
         component: () => import('../pages/reports/ReportsPage.vue'),
-        meta: { title: 'Raporlar' },
+        meta: { title: 'menu.reports' },
       },
       {
         name: 'team',
         path: 'team',
         component: () => import('../pages/team/TeamPage.vue'),
-        meta: { title: 'Kullanıcılar ve Yetkiler' },
+        meta: { title: 'menu.team' },
       },
       {
         name: 'profile',
         path: 'profile',
         component: () => import('../pages/profile/ProfilePage.vue'),
-        meta: { title: 'Profilim' },
+        meta: { title: 'page.profile' },
       },
       {
         name: 'about',
         path: 'about',
         component: () => import('../pages/about/AboutPage.vue'),
-        meta: { title: 'HireFlow Hakkında' },
+        meta: { title: 'page.about' },
       },
       {
         name: 'settings',
         path: 'settings',
         component: () => import('../pages/settings/Settings.vue'),
-        meta: { title: 'Ayarlar' },
+        meta: { title: 'menu.settings' },
       },
     ],
   },
   {
     path: '/auth',
     component: AuthLayout,
+    meta: { guestOnly: true },
     children: [
-      { name: 'login', path: 'login', component: () => import('../pages/auth/Login.vue') },
-      { name: 'signup', path: 'signup', component: () => import('../pages/auth/Signup.vue') },
+      {
+        name: 'login',
+        path: 'login',
+        component: () => import('../pages/auth/Login.vue'),
+      },
+      {
+        name: 'signup',
+        path: 'signup',
+        component: () => import('../pages/auth/Signup.vue'),
+      },
       {
         name: 'recover-password',
         path: 'recover-password',
@@ -110,9 +121,35 @@ const router = createRouter({
   scrollBehavior(to, from, savedPosition) {
     if (savedPosition) return savedPosition
     if (to.hash) return { el: to.hash, behavior: 'smooth' }
-    window.scrollTo(0, 0)
+    return { top: 0 }
   },
   routes,
+})
+
+router.beforeEach(async (to) => {
+  const requiresAuth = to.meta.requiresAuth === true
+  const guestOnly = to.meta.guestOnly === true
+
+  if (requiresAuth) {
+    const user = await getCurrentUser()
+
+    if (!user) {
+      return {
+        name: 'login',
+        query: { redirect: to.fullPath },
+      }
+    }
+  }
+
+  if (guestOnly) {
+    const user = await getCurrentUser()
+
+    if (user) {
+      return { name: 'dashboard' }
+    }
+  }
+
+  return true
 })
 
 export default router

@@ -1,46 +1,34 @@
 <template>
-  <div class="flex items-center justify-between">
-    <p>Language</p>
-    <div class="w-40">
-      <VaSelect v-model="model" :options="options" />
+  <div class="flex items-center justify-between gap-4">
+    <div>
+      <p class="font-medium">{{ t('user.language') }}</p>
+      <p class="text-sm text-gray-500">
+        {{ t('settingsPage.languageHelp') }}
+      </p>
     </div>
+
+    <select
+      v-model="selectedLocale"
+      class="rounded-md border border-gray-300 bg-backgroundPrimary px-3 py-2 text-sm dark:border-gray-700"
+      :aria-label="t('settingsPage.languageAria')"
+    >
+      <option value="tr">Türkçe</option>
+      <option value="gb">English</option>
+    </select>
   </div>
 </template>
-<script lang="ts" setup>
-import { computed } from 'vue'
 
+<script setup lang="ts">
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-type LanguageMap = Record<string, string>
+const { locale, t } = useI18n()
 
-const { locale } = useI18n()
-
-const languages: LanguageMap = {
-  english: 'English',
-  spanish: 'Spanish',
-  brazilian_portuguese: 'Português',
-  simplified_chinese: 'Simplified Chinese',
-  persian: 'Persian',
-}
-
-const languageCodes: LanguageMap = {
-  gb: languages.english,
-  es: languages.spanish,
-  br: languages.brazilian_portuguese,
-  cn: languages.simplified_chinese,
-  ir: languages.persian,
-}
-
-const languageName: LanguageMap = Object.fromEntries(Object.entries(languageCodes).map(([key, value]) => [value, key]))
-
-const options = Object.values(languageCodes)
-
-const model = computed({
-  get() {
-    return languageCodes[locale.value]
-  },
-  set(value) {
-    locale.value = languageName[value]
+const selectedLocale = computed({
+  get: () => locale.value,
+  set: (value: string) => {
+    locale.value = value
+    localStorage.setItem('hireflow_locale', value)
   },
 })
 </script>

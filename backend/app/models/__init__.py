@@ -9,8 +9,9 @@ from app.models.application_history import ApplicationHistory
 from app.models.interview import Interview
 from app.models.evaluation import Evaluation
 from app.models.audit_log import AuditLog
+from app.models.notification import Notification
 
 __all__ = [
     "Base", "Company", "User", "Department", "Job", "Candidate",
-    "Application", "ApplicationHistory", "Interview", "Evaluation", "AuditLog"
+    "Application", "ApplicationHistory", "Interview", "Evaluation", "AuditLog", "Notification"
 ]

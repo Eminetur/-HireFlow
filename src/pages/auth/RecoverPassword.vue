@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useForm, useToast } from 'vuestic-ui'
 import { validators } from '../../services/utils'
 
+const { t } = useI18n()
 const email = ref('')
 const router = useRouter()
 const { validate } = useForm('form')
@@ -11,7 +13,7 @@ const { init } = useToast()
 
 const submit = () => {
   if (!validate()) return
-  init({ message: 'E-posta gönderim işlemi demo modunda tamamlandı.', color: 'success' })
+  init({ message: t('recoverPasswordPage.success'), color: 'success' })
   router.push({ name: 'recover-password-email' })
 }
 </script>
@@ -23,22 +25,19 @@ const submit = () => {
         <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-primary text-white">
           <VaIcon name="mso-lock-reset" size="30px" />
         </div>
-        <h1 class="mt-5 text-3xl font-bold">Şifrenizi mi unuttunuz?</h1>
-        <p class="mt-3 text-sm leading-6 text-secondary">
-          Hesabınıza bağlı e-posta adresini girin. Şifre yenileme süreci hakkında bilgilendirme ekranına
-          yönlendirileceksiniz.
-        </p>
+        <h1 class="mt-5 text-3xl font-bold">{{ t('recoverPasswordPage.title') }}</h1>
+        <p class="mt-3 text-sm leading-6 text-secondary">{{ t('recoverPasswordPage.description') }}</p>
       </div>
 
       <VaForm ref="form" class="space-y-5" @submit.prevent="submit">
         <VaInput
           v-model="email"
-          label="E-posta adresi"
-          placeholder="ornek@sirket.com"
+          :label="t('recoverPasswordPage.email')"
+          :placeholder="t('recoverPasswordPage.placeholder')"
           type="email"
           :rules="[validators.required, validators.email]"
         />
-        <VaButton type="submit" block size="large">Devam Et</VaButton>
+        <VaButton type="submit" block size="large">{{ t('recoverPasswordPage.submit') }}</VaButton>
       </VaForm>
 
       <RouterLink
@@ -46,7 +45,7 @@ const submit = () => {
         class="mt-6 flex items-center justify-center gap-2 text-sm font-semibold text-primary"
       >
         <VaIcon name="mso-arrow-back" />
-        Giriş ekranına dön
+        {{ t('recoverPasswordPage.back') }}
       </RouterLink>
     </div>
   </div>

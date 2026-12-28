@@ -1,13 +1,87 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useHireFlowStore } from '../../../stores/hireflow'
+import { useI18n } from 'vue-i18n'
+import {
+  api,
+  type Job,
+  type Candidate,
+  type Application,
+  type Interview,
+  type Department,
+} from '../../../services/hireflow'
 
 const router = useRouter()
-const store = useHireFlowStore()
-const period = ref('Son 6 ay')
+const { t, locale } = useI18n()
 
-function parseDate(value: string) {
+const period = ref('last6')
+const jobs = ref<Job[]>([])
+const candidates = ref<Candidate[]>([])
+const applicationRecords = ref<Application[]>([])
+const interviewRecords = ref<Interview[]>([])
+const departmentRecords = ref<Department[]>([])
+
+const stats = ref({
+  total_jobs: 0,
+  active_jobs: 0,
+  total_candidates: 0,
+  total_applications: 0,
+  hired_candidates: 0,
+  pending_applications: 0,
+  upcoming_interviews: 0,
+})
+
+const loading = ref(true)
+const loadError = ref('')
+
+async function loadDashboard() {
+  loading.value = true
+  loadError.value = ''
+
+  try {
+    const [dashboardData, jobData, candidateData, applicationData, interviewData, departmentData] = await Promise.all([
+      api.dashboard(),
+      api.jobs(),
+      api.candidates(),
+      api.applications(),
+      api.interviews(),
+      api.departments(),
+    ])
+
+    stats.value = {
+      total_jobs: dashboardData.total_jobs ?? 0,
+      active_jobs: dashboardData.active_jobs ?? 0,
+      total_candidates: dashboardData.total_candidates ?? 0,
+      total_applications: dashboardData.total_applications ?? 0,
+      hired_candidates: dashboardData.hired_candidates ?? 0,
+      pending_applications: dashboardData.pending_applications ?? 0,
+      upcoming_interviews: dashboardData.upcoming_interviews ?? 0,
+    }
+
+    jobs.value = jobData
+    candidates.value = candidateData
+    applicationRecords.value = applicationData
+    interviewRecords.value = interviewData
+    departmentRecords.value = departmentData
+  } catch (error) {
+    console.error('Dashboard verileri yüklenemedi:', error)
+    loadError.value = error instanceof Error ? error.message : 'Dashboard verileri yüklenirken bir hata oluştu.'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadDashboard)
+
+const periodOptions = computed(() => [
+  { text: t('dashboard.last6Months'), value: 'last6' },
+  { text: t('dashboard.thisYear'), value: 'year' },
+  { text: t('dashboard.last30Days'), value: 'last30' },
+])
+
+function parseDate(value: string | null | undefined) {
+  if (!value) return new Date(Number.NaN)
+
   if (/^\d{4}-\d{2}-\d{2}/.test(value)) {
     const [year, month, day] = value.slice(0, 10).split('-').map(Number)
     return new Date(year, month - 1, day)
@@ -21,15 +95,25 @@ function formatDate(value: string) {
 
   if (Number.isNaN(date.getTime())) return value
 
-  return date.toLocaleDateString('tr-TR', {
+  return date.toLocaleDateString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   })
 }
 
+function initials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] ?? '')
+    .join('')
+    .toLocaleUpperCase('tr-TR')
+}
+
 const today = computed(() =>
-  new Date().toLocaleDateString('tr-TR', {
+  new Date().toLocaleDateString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
@@ -40,8 +124,8 @@ const today = computed(() =>
 const currentMonthApplications = computed(() => {
   const now = new Date()
 
-  return store.applications.filter((item) => {
-    const date = parseDate(item.date)
+  return applicationRecords.value.filter((item) => {
+    const date = parseDate(item.applied_at)
     return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth()
   }).length
 })
@@ -50,8 +134,8 @@ const previousMonthApplications = computed(() => {
   const now = new Date()
   const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1)
 
-  return store.applications.filter((item) => {
-    const date = parseDate(item.date)
+  return applicationRecords.value.filter((item) => {
+    const date = parseDate(item.applied_at)
     return date.getFullYear() === previousMonth.getFullYear() && date.getMonth() === previousMonth.getMonth()
   }).length
 })
@@ -61,7 +145,7 @@ const applicationGrowth = computed(() => {
   const previous = previousMonthApplications.value
 
   if (previous === 0) {
-    return current > 0 ? 'Yeni başvurular' : '%0'
+    return current > 0 ? t('dashboard.newApplicationsGrowth') : '%0'
   }
 
   const percentage = Math.round(((current - previous) / previous) * 100)
@@ -69,113 +153,133 @@ const applicationGrowth = computed(() => {
   return `${percentage > 0 ? '↑' : percentage < 0 ? '↓' : ''} %${Math.abs(percentage)}`
 })
 
-const metrics = computed(() => {
-  const now = new Date()
+const metrics = computed(() => [
+  {
+    label: t('dashboard.activeJobs'),
+    value: stats.value.active_jobs.toLocaleString(locale.value === 'en' ? 'en-GB' : 'tr-TR'),
+    change: t('dashboard.publishedJobs'),
+    icon: 'work',
+    color: 'blue',
+    trend: t('dashboard.current'),
+  },
+  {
+    label: t('dashboard.totalCandidates'),
+    value: stats.value.total_candidates.toLocaleString(locale.value === 'en' ? 'en-GB' : 'tr-TR'),
+    change: t('dashboard.candidateRecords'),
+    icon: 'groups',
+    color: 'violet',
+    trend: t('dashboard.current'),
+  },
+  {
+    label: t('dashboard.newApplications'),
+    value: applicationRecords.value
+      .filter((item) => item.status === 'new')
+      .length.toLocaleString(locale.value === 'en' ? 'en-GB' : 'tr-TR'),
+    change: t('dashboard.newStage'),
+    icon: 'description',
+    color: 'green',
+    trend: t('dashboard.current'),
+  },
+  {
+    label: t('dashboard.plannedInterviews'),
+    value: interviewRecords.value
+      .filter((item) => {
+        return item.status === 'scheduled' && parseDate(item.scheduled_at).getTime() >= Date.now()
+      })
+      .length.toLocaleString(locale.value === 'en' ? 'en-GB' : 'tr-TR'),
+    change: t('dashboard.upcomingMeetings'),
+    icon: 'event',
+    color: 'orange',
+    trend: t('dashboard.current'),
+  },
+])
 
-  return [
-    {
-      label: 'Aktif İş İlanları',
-      value: String(store.jobs.filter((job) => job.status === 'Yayında').length),
-      change: 'Yayındaki ilanlar',
-      icon: 'work',
-      color: 'blue',
-      trend: 'Güncel',
-    },
-    {
-      label: 'Toplam Aday',
-      value: store.candidates.length.toLocaleString('tr-TR'),
-      change: 'Aday havuzundaki kayıtlar',
-      icon: 'groups',
-      color: 'violet',
-      trend: 'Güncel',
-    },
-    {
-      label: 'Yeni Başvurular',
-      value: String(store.applications.filter((item) => item.stage === 'Yeni').length),
-      change: 'Yeni aşamasındaki başvurular',
-      icon: 'description',
-      color: 'green',
-      trend: 'Güncel',
-    },
-    {
-      label: 'Planlanan Mülakat',
-      value: String(
-        store.interviews.filter((item) => {
-          const interviewDate = parseDate(item.date)
-          return (
-            item.status === 'Planlandı' && interviewDate >= new Date(now.getFullYear(), now.getMonth(), now.getDate())
-          )
-        }).length,
-      ),
-      change: 'Gelecek görüşmeler',
-      icon: 'event',
-      color: 'orange',
-      trend: 'Güncel',
-    },
-  ]
-})
+const statusLabels: Record<string, string> = {
+  new: 'Yeni',
+  screening: 'İncelemede',
+  interview: 'Mülakat',
+  assessment: 'Değerlendirme',
+  offer: 'Teklif',
+  hired: 'İşe Alındı',
+  rejected: 'Reddedildi',
+}
+
+function translateStage(status: string) {
+  const keys: Record<string, string> = {
+    new: 'dashboard.newStatus',
+    screening: 'dashboard.inReview',
+    interview: 'dashboard.interview',
+    offer: 'dashboard.offer',
+    hired: 'dashboard.hiredStatus',
+  }
+
+  return keys[status] ? t(keys[status]) : (statusLabels[status] ?? status)
+}
 
 const applications = computed(() =>
-  [...store.applications]
-    .sort((a, b) => parseDate(b.date).getTime() - parseDate(a.date).getTime())
+  [...applicationRecords.value]
+    .sort((a, b) => parseDate(b.applied_at).getTime() - parseDate(a.applied_at).getTime())
     .slice(0, 5)
     .map((item) => {
-      const candidate = store.candidates.find((person) => person.id === item.candidateId)
-      const job = store.jobs.find((position) => position.title === item.position)
+      const candidate = candidates.value.find((person) => person.id === item.candidate_id)
+      const job = jobs.value.find((position) => position.id === item.job_id)
+      const department = departmentRecords.value.find((entry) => entry.id === job?.department_id)
 
       const colors: Record<string, string> = {
-        Yeni: 'blue',
-        İncelemede: 'violet',
-        Mülakat: 'orange',
-        Teklif: 'green',
-        'İşe Alındı': 'green',
+        new: 'blue',
+        screening: 'violet',
+        interview: 'orange',
+        assessment: 'violet',
+        offer: 'green',
+        hired: 'green',
+        rejected: 'orange',
       }
+
+      const name = candidate?.full_name ?? '—'
 
       return {
         id: item.id,
-        name: item.name,
-        initials: item.initials,
-        role: item.position,
-        department: job?.department ?? candidate?.role ?? 'Genel',
-        date: formatDate(item.date),
-        status: item.stage,
-        color: colors[item.stage] ?? 'blue',
+        name,
+        initials: initials(name),
+        role: job?.title ?? '—',
+        department: department?.name ?? t('dashboard.general'),
+        date: formatDate(item.applied_at),
+        status: item.status,
+        color: colors[item.status] ?? 'blue',
       }
     }),
 )
 
 const interviews = computed(() => {
-  const now = new Date()
+  const now = Date.now()
 
-  return store.interviews
-    .filter((item) => {
-      const date = parseDate(item.date)
-      const interviewDate = new Date(
-        date.getFullYear(),
-        date.getMonth(),
-        date.getDate(),
-        Number(item.time.split(':')[0] ?? 0),
-        Number(item.time.split(':')[1] ?? 0),
-      )
-
-      return item.status === 'Planlandı' && interviewDate >= now
-    })
-    .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
+  return interviewRecords.value
+    .filter((item) => item.status === 'scheduled' && parseDate(item.scheduled_at).getTime() >= now)
+    .sort((a, b) => parseDate(a.scheduled_at).getTime() - parseDate(b.scheduled_at).getTime())
     .slice(0, 3)
-    .map((item) => ({
-      id: item.id,
-      name: item.candidate,
-      initials: item.initials,
-      role: item.position,
-      time: item.time,
-      type: item.type,
-    }))
+    .map((item) => {
+      const application = applicationRecords.value.find((entry) => entry.id === item.application_id)
+      const candidate = candidates.value.find((entry) => entry.id === application?.candidate_id)
+      const job = jobs.value.find((entry) => entry.id === application?.job_id)
+      const date = parseDate(item.scheduled_at)
+
+      return {
+        id: item.id,
+        name: candidate?.full_name ?? '—',
+        initials: initials(candidate?.full_name ?? '?'),
+        role: job?.title ?? '—',
+        time: Number.isNaN(date.getTime())
+          ? '--:--'
+          : date.toLocaleTimeString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', { hour: '2-digit', minute: '2-digit' }),
+        type: item.interview_type,
+      }
+    })
 })
 
 const monthlyApplications = computed(() => {
   const now = new Date()
 
-  if (period.value === 'Son 30 gün') {
+  if (period.value === 'last30') {
     const start = new Date(now)
     start.setDate(start.getDate() - 29)
 
@@ -185,104 +289,112 @@ const monthlyApplications = computed(() => {
 
       const bucketEnd = new Date(bucketStart)
       bucketEnd.setDate(bucketEnd.getDate() + 6)
+      bucketEnd.setHours(23, 59, 59, 999)
 
-      const count = store.applications.filter((item) => {
-        const date = parseDate(item.date)
+      const count = applicationRecords.value.filter((item) => {
+        const date = parseDate(item.applied_at)
         return date >= bucketStart && date <= bucketEnd && date <= now
       }).length
 
       return {
-        month: bucketStart.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' }),
+        month: bucketStart.toLocaleDateString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', {
+          day: '2-digit',
+          month: 'short',
+        }),
         count,
       }
     })
   }
 
-  const monthCount = period.value === 'Bu yıl' ? 12 : 6
-  const firstMonth = period.value === 'Bu yıl' ? 0 : now.getMonth() - 5
+  const monthCount = period.value === 'year' ? 12 : 6
+  const firstMonth = period.value === 'year' ? 0 : now.getMonth() - 5
 
   return Array.from({ length: monthCount }, (_, index) => {
-    const date = new Date(period.value === 'Bu yıl' ? now.getFullYear() : now.getFullYear(), firstMonth + index, 1)
+    const date = new Date(now.getFullYear(), firstMonth + index, 1)
 
-    const count = store.applications.filter((item) => {
-      const applicationDate = parseDate(item.date)
+    const count = applicationRecords.value.filter((item) => {
+      const applicationDate = parseDate(item.applied_at)
 
       return applicationDate.getFullYear() === date.getFullYear() && applicationDate.getMonth() === date.getMonth()
     }).length
 
     return {
-      month: date.toLocaleDateString('tr-TR', { month: 'short' }),
+      month: date.toLocaleDateString(locale.value === 'gb' ? 'en-GB' : 'tr-TR', { month: 'short' }),
       count,
     }
   })
 })
 
-const stages = computed(() => [
-  {
-    name: 'Yeni Başvuru',
-    count: store.applications.filter((item) => item.stage === 'Yeni').length,
-    color: '#3b82f6',
-  },
-  {
-    name: 'İnceleme',
-    count: store.applications.filter((item) => item.stage === 'İncelemede').length,
-    color: '#8b5cf6',
-  },
-  {
-    name: 'Mülakat',
-    count: store.applications.filter((item) => item.stage === 'Mülakat').length,
-    color: '#f59e0b',
-  },
-  {
-    name: 'Teklif',
-    count: store.applications.filter((item) => item.stage === 'Teklif').length,
-    color: '#06b6d4',
-  },
-  {
-    name: 'İşe Alındı',
-    count: store.applications.filter((item) => item.stage === 'İşe Alındı').length,
-    color: '#10b981',
-  },
-])
+const stages = computed(() => {
+  const definitions = [
+    { status: 'new', name: t('dashboard.newStageName'), color: '#3b82f6' },
+    { status: 'screening', name: t('dashboard.review'), color: '#8b5cf6' },
+    { status: 'interview', name: t('dashboard.interview'), color: '#f59e0b' },
+    { status: 'assessment', name: statusLabels.assessment, color: '#6366f1' },
+    { status: 'offer', name: t('dashboard.offer'), color: '#06b6d4' },
+    { status: 'hired', name: t('dashboard.hired'), color: '#10b981' },
+    { status: 'rejected', name: statusLabels.rejected, color: '#ef4444' },
+  ]
+
+  return definitions.map((stage) => ({
+    ...stage,
+    count: applicationRecords.value.filter((item) => item.status === stage.status).length,
+  }))
+})
 
 const departments = computed(() => {
   const colors = ['#3b82f6', '#8b5cf6', '#06b6d4', '#f59e0b', '#10b981']
   const counts = new Map<string, number>()
 
-  store.applications.forEach((application) => {
-    const job = store.jobs.find((item) => item.title === application.position)
-    const department = job?.department ?? 'Diğer'
-    counts.set(department, (counts.get(department) ?? 0) + 1)
+  applicationRecords.value.forEach((application) => {
+    const job = jobs.value.find((item) => item.id === application.job_id)
+    const department = departmentRecords.value.find((item) => item.id === job?.department_id)
+    const name = department?.name ?? t('dashboard.other')
+
+    counts.set(name, (counts.get(name) ?? 0) + 1)
   })
 
   return Array.from(counts.entries()).map(([name, count], index) => ({
     name,
     count,
     color: colors[index % colors.length],
-    percent: store.applications.length ? (count / store.applications.length) * 100 : 0,
+    percent: applicationRecords.value.length ? (count / applicationRecords.value.length) * 100 : 0,
   }))
 })
 
 const activities = computed(() => {
-  const applicationActivities = store.applications.slice(0, 2).map((item) => ({
-    id: `application-${item.id}`,
-    title: 'Başvuru kaydı',
-    detail: `${item.name} · ${item.position}`,
-    time: item.date ? formatDate(item.date) : 'Tarih belirtilmedi',
-    icon: 'person_add',
-    color: 'blue',
-  }))
+  const applicationActivities = [...applicationRecords.value]
+    .sort((a, b) => parseDate(b.applied_at).getTime() - parseDate(a.applied_at).getTime())
+    .slice(0, 2)
+    .map((item) => {
+      const candidate = candidates.value.find((entry) => entry.id === item.candidate_id)
+      const job = jobs.value.find((entry) => entry.id === item.job_id)
 
-  const jobActivities = store.jobs.slice(0, 1).map((item) => ({
-    id: `job-${item.id}`,
-    title: 'İş ilanı',
-    detail: item.title,
-    time: item.date ? formatDate(item.date) : 'Tarih belirtilmedi',
-    icon: 'work',
-    color: 'green',
-  }))
+      return {
+        id: `application-${item.id}`,
+        title: t('dashboard.applicationRecord'),
+        detail: `${candidate?.full_name ?? '—'} · ${job?.title ?? '—'}`,
+        time: formatDate(item.applied_at),
+        icon: 'person_add',
+        color: 'blue',
+        timestamp: parseDate(item.applied_at).getTime(),
+      }
+    })
 
-  return [...applicationActivities, ...jobActivities]
+  const jobActivities = [...jobs.value]
+    .sort((a, b) => parseDate(b.created_at).getTime() - parseDate(a.created_at).getTime())
+    .slice(0, 1)
+    .map((item) => ({
+      id: `job-${item.id}`,
+      title: t('dashboard.jobPosting'),
+      detail: item.title,
+      time: formatDate(item.created_at),
+      icon: 'work',
+      color: 'green',
+      timestamp: parseDate(item.created_at).getTime(),
+    }))
+
+  return [...applicationActivities, ...jobActivities].sort((a, b) => b.timestamp - a.timestamp)
 })
 
 const maxApplications = computed(() => Math.max(1, ...monthlyApplications.value.map((item) => item.count)))
@@ -310,9 +422,7 @@ const chartPoints = computed(() =>
 const chartArea = computed(() => `35,190 ${chartPoints.value} 565,190`)
 
 const departmentGradient = computed(() => {
-  if (!departments.value.length) {
-    return '#e5e7eb 0% 100%'
-  }
+  if (!departments.value.length) return '#e5e7eb 0% 100%'
 
   let current = 0
 
@@ -343,12 +453,12 @@ function goToInterviews() {
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <p class="text-sm text-gray-500">{{ today }}</p>
-        <h1 class="mt-1 text-2xl font-bold text-gray-900">Genel Bakış</h1>
-        <p class="mt-1 text-sm text-gray-500">İşe alım süreçlerinizin performansını ve güncel durumunu takip edin.</p>
+        <h1 class="mt-1 text-2xl font-bold text-gray-900">{{ t('dashboard.overview') }}</h1>
+        <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.description') }}</p>
       </div>
       <VaButton color="primary" @click="goToJobs">
         <VaIcon name="add" class="mr-1" />
-        Yeni iş ilanı
+        {{ t('dashboard.newJob') }}
       </VaButton>
     </div>
 
@@ -378,10 +488,10 @@ function goToInterviews() {
       <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm xl:col-span-2">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="font-semibold text-gray-900">Başvuru Analizi</h2>
-            <p class="mt-1 text-sm text-gray-500">Başvuru sayısındaki değişim</p>
+            <h2 class="font-semibold text-gray-900">{{ t('dashboard.applicationAnalysis') }}</h2>
+            <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.applicationChange') }}</p>
           </div>
-          <VaSelect v-model="period" :options="['Son 6 ay', 'Bu yıl', 'Son 30 gün']" class="w-36" />
+          <VaSelect v-model="period" :options="periodOptions" class="w-36" />
         </div>
 
         <div class="mt-5">
@@ -389,11 +499,11 @@ function goToInterviews() {
             <p class="text-3xl font-bold text-gray-900">{{ currentMonthApplications }}</p>
             <span class="mb-1 text-sm font-medium text-green-600">{{ applicationGrowth }}</span>
           </div>
-          <p class="mt-1 text-xs text-gray-400">Bu ayki toplam başvuru</p>
+          <p class="mt-1 text-xs text-gray-400">{{ t('dashboard.monthlyTotal') }}</p>
         </div>
 
         <div class="mt-4 w-full overflow-hidden">
-          <svg viewBox="0 0 600 230" class="w-full" role="img" aria-label="Başvuru trendi grafiği">
+          <svg viewBox="0 0 600 230" class="w-full" role="img" :aria-label="t('dashboard.chartLabel')">
             <defs>
               <linearGradient id="applicationFill" x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0%" stop-color="#3b82f6" stop-opacity=".22" />
@@ -434,17 +544,17 @@ function goToInterviews() {
 
       <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
         <div>
-          <h2 class="font-semibold text-gray-900">Departman Dağılımı</h2>
-          <p class="mt-1 text-sm text-gray-500">Başvuruların departmanlara göre dağılımı</p>
+          <h2 class="font-semibold text-gray-900">{{ t('dashboard.departmentDistribution') }}</h2>
+          <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.departmentDescription') }}</p>
         </div>
 
         <div class="mt-7 flex justify-center">
           <div class="department-donut" :style="{ background: `conic-gradient(${departmentGradient})` }">
             <div class="department-donut-center">
               <span class="text-2xl font-bold text-gray-900">{{
-                store.candidates.length.toLocaleString('tr-TR')
+                candidates.length.toLocaleString(locale === 'en' ? 'en-GB' : 'tr-TR')
               }}</span>
-              <span class="mt-1 text-xs text-gray-400">Toplam aday</span>
+              <span class="mt-1 text-xs text-gray-400">{{ t('dashboard.totalCandidatesShort') }}</span>
             </div>
           </div>
         </div>
@@ -458,7 +568,7 @@ function goToInterviews() {
             <span class="text-sm font-semibold text-gray-800">{{ department.count }}</span>
           </div>
           <p v-if="!departments.length" class="text-center text-sm text-gray-400">
-            Henüz departman başvurusu bulunmuyor.
+            {{ t('dashboard.noDepartmentApplications') }}
           </p>
         </div>
       </section>
@@ -467,11 +577,11 @@ function goToInterviews() {
     <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="font-semibold text-gray-900">İşe Alım Hunisi</h2>
-          <p class="mt-1 text-sm text-gray-500">Adayların mevcut işe alım aşamalarına göre dağılımı</p>
+          <h2 class="font-semibold text-gray-900">{{ t('dashboard.hiringFunnel') }}</h2>
+          <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.funnelDescription') }}</p>
         </div>
         <button class="text-sm font-medium text-primary hover:underline" @click="goToApplications">
-          Tüm başvurular
+          {{ t('dashboard.allApplications') }}
           <VaIcon name="arrow_forward" size="small" class="ml-1" />
         </button>
       </div>
@@ -489,7 +599,9 @@ function goToInterviews() {
               :style="{ width: `${(stage.count / totalStageCandidates) * 100}%`, backgroundColor: stage.color }"
             ></div>
           </div>
-          <p class="mt-2 text-xs text-gray-400">{{ Math.round((stage.count / totalStageCandidates) * 100) }}% aday</p>
+          <p class="mt-2 text-xs text-gray-400">
+            {{ Math.round((stage.count / totalStageCandidates) * 100) }}% {{ t('dashboard.candidatePercent') }}
+          </p>
         </div>
       </div>
     </section>
@@ -498,20 +610,22 @@ function goToInterviews() {
       <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm xl:col-span-2">
         <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="font-semibold text-gray-900">Son Başvurular</h2>
-            <p class="mt-1 text-sm text-gray-500">Sisteme eklenen son aday başvuruları</p>
+            <h2 class="font-semibold text-gray-900">{{ t('dashboard.lastApplications') }}</h2>
+            <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.lastApplicationsDescription') }}</p>
           </div>
-          <button class="text-sm font-medium text-primary hover:underline" @click="goToApplications">Tümünü gör</button>
+          <button class="text-sm font-medium text-primary hover:underline" @click="goToApplications">
+            {{ t('dashboard.viewAll') }}
+          </button>
         </div>
 
         <div class="overflow-x-auto">
           <table class="w-full min-w-[620px] text-left text-sm">
             <thead>
               <tr class="border-b border-gray-100 text-xs uppercase text-gray-400">
-                <th class="pb-3 font-medium">Aday</th>
-                <th class="pb-3 font-medium">Pozisyon</th>
-                <th class="pb-3 font-medium">Tarih</th>
-                <th class="pb-3 font-medium">Durum</th>
+                <th class="pb-3 font-medium">{{ t('dashboard.candidate') }}</th>
+                <th class="pb-3 font-medium">{{ t('dashboard.position') }}</th>
+                <th class="pb-3 font-medium">{{ t('dashboard.date') }}</th>
+                <th class="pb-3 font-medium">{{ t('dashboard.status') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -541,12 +655,12 @@ function goToInterviews() {
                       'bg-orange-50 text-orange-700': item.color === 'orange',
                     }"
                   >
-                    {{ item.status }}
+                    {{ translateStage(item.status) }}
                   </span>
                 </td>
               </tr>
               <tr v-if="!applications.length">
-                <td colspan="4" class="py-8 text-center text-sm text-gray-400">Henüz başvuru bulunmuyor.</td>
+                <td colspan="4" class="py-8 text-center text-sm text-gray-400">{{ t('dashboard.noApplications') }}</td>
               </tr>
             </tbody>
           </table>
@@ -556,10 +670,12 @@ function goToInterviews() {
       <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
         <div class="mb-5 flex items-center justify-between gap-2">
           <div>
-            <h2 class="font-semibold text-gray-900">Yaklaşan Mülakatlar</h2>
-            <p class="mt-1 text-sm text-gray-500">Gelecek görüşme takvimi</p>
+            <h2 class="font-semibold text-gray-900">{{ t('dashboard.upcomingInterviews') }}</h2>
+            <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.interviewCalendar') }}</p>
           </div>
-          <button class="text-sm font-medium text-primary hover:underline" @click="goToInterviews">Takvim</button>
+          <button class="text-sm font-medium text-primary hover:underline" @click="goToInterviews">
+            {{ t('dashboard.calendar') }}
+          </button>
         </div>
 
         <div class="space-y-5">
@@ -582,22 +698,24 @@ function goToInterviews() {
               <p class="mt-1 text-xs text-primary">{{ item.type }}</p>
             </div>
           </div>
-          <p v-if="!interviews.length" class="py-5 text-center text-sm text-gray-400">Yaklaşan mülakat bulunmuyor.</p>
+          <p v-if="!interviews.length" class="py-5 text-center text-sm text-gray-400">
+            {{ t('dashboard.noUpcomingInterviews') }}
+          </p>
         </div>
 
         <button
           class="mt-6 w-full rounded-lg border border-gray-200 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-50"
           @click="goToInterviews"
         >
-          Tüm mülakatları görüntüle
+          {{ t('dashboard.allInterviews') }}
         </button>
       </section>
     </div>
 
     <section class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
       <div>
-        <h2 class="font-semibold text-gray-900">Son Aktiviteler</h2>
-        <p class="mt-1 text-sm text-gray-500">Platformdaki son işlemler</p>
+        <h2 class="font-semibold text-gray-900">{{ t('dashboard.recentActivities') }}</h2>
+        <p class="mt-1 text-sm text-gray-500">{{ t('dashboard.recentActions') }}</p>
       </div>
 
       <div class="mt-5 grid grid-cols-1 gap-5 md:grid-cols-3">
@@ -614,7 +732,7 @@ function goToInterviews() {
             <p class="mt-2 text-xs text-gray-400">{{ activity.time }}</p>
           </div>
         </div>
-        <p v-if="!activities.length" class="text-sm text-gray-400">Henüz aktivite bulunmuyor.</p>
+        <p v-if="!activities.length" class="text-sm text-gray-400">{{ t('dashboard.noActivities') }}</p>
       </div>
     </section>
   </div>

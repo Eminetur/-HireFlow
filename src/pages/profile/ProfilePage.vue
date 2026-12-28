@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../../stores/user-store'
 
+const { t } = useI18n()
 const userStore = useUserStore()
+
 const initials = computed(() =>
   userStore.userName
     .split(' ')
@@ -16,8 +19,8 @@ const initials = computed(() =>
 <template>
   <div class="space-y-6">
     <div>
-      <h1 class="page-title">Profilim</h1>
-      <p class="text-secondary">Hesap bilgilerinizi görüntüleyin.</p>
+      <h1 class="page-title">{{ t('profilePage.title') }}</h1>
+      <p class="text-secondary">{{ t('profilePage.description') }}</p>
     </div>
 
     <div class="rounded-xl bg-backgroundSecondary p-6">
@@ -29,27 +32,29 @@ const initials = computed(() =>
           <h2 class="text-xl font-semibold">{{ userStore.userName }}</h2>
           <p class="text-secondary">{{ userStore.email }}</p>
           <span class="mt-2 inline-block rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-            Yönetici
+            {{ t('profilePage.administrator') }}
           </span>
         </div>
       </div>
 
       <div class="mt-8 grid gap-5 border-t border-gray-200 pt-6 sm:grid-cols-2">
         <div>
-          <p class="text-sm text-secondary">Ad Soyad</p>
+          <p class="text-sm text-secondary">{{ t('profilePage.fullName') }}</p>
           <p class="mt-1 font-semibold">{{ userStore.userName }}</p>
         </div>
         <div>
-          <p class="text-sm text-secondary">E-posta</p>
+          <p class="text-sm text-secondary">{{ t('profilePage.email') }}</p>
           <p class="mt-1 font-semibold">{{ userStore.email }}</p>
         </div>
         <div>
-          <p class="text-sm text-secondary">Üyelik Tarihi</p>
+          <p class="text-sm text-secondary">{{ t('profilePage.memberSince') }}</p>
           <p class="mt-1 font-semibold">{{ userStore.memberSince }}</p>
         </div>
         <div>
-          <p class="text-sm text-secondary">İki Faktörlü Doğrulama</p>
-          <p class="mt-1 font-semibold">{{ userStore.is2FAEnabled ? 'Etkin' : 'Devre dışı' }}</p>
+          <p class="text-sm text-secondary">{{ t('profilePage.twoFactor') }}</p>
+          <p class="mt-1 font-semibold">
+            {{ userStore.is2FAEnabled ? t('profilePage.enabled') : t('profilePage.disabled') }}
+          </p>
         </div>
       </div>
     </div>

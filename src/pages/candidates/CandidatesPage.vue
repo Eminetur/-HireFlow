@@ -1,87 +1,236 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore, type Candidate } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, type Candidate as ApiCandidate, type Application, type Job } from '../../services/hireflow'
 
-const store = useHireFlowStore()
+const { t, locale } = useI18n()
+
+interface CandidateView {
+  id: number
+  name: string
+  email: string
+  role: string
+  experience: string
+  initials: string
+  color: string
+  date: string
+  status: string
+  phone: string
+  location: string
+}
+
+const candidates = ref<CandidateView[]>([])
+const applications = ref<Application[]>([])
+const jobs = ref<Job[]>([])
 const search = ref('')
-const statusFilter = ref('Tümü')
-const selectedCandidate = ref<Candidate | null>(null)
+const statusFilter = ref('all')
+const selectedCandidate = ref<CandidateView | null>(null)
 const showAddModal = ref(false)
-const newCandidate = ref({ name: '', role: 'Backend Developer', email: '', experience: '' })
+const loading = ref(false)
+const saving = ref(false)
+const errorMessage = ref('')
 
-const filters = ['Tümü', 'Yeni', 'İncelemede', 'Mülakat', 'Teklif', 'İşe Alındı', 'Olumsuz']
-const candidates = computed(() => store.candidates)
+const newCandidate = ref({
+  name: '',
+  role: '',
+  email: '',
+  experience: '',
+})
 
-const filteredCandidates = computed(() =>
-  candidates.value.filter((candidate) => {
-    const matchesSearch = `${candidate.name} ${candidate.role} ${candidate.email}`
-      .toLocaleLowerCase('tr')
-      .includes(search.value.toLocaleLowerCase('tr'))
-    return matchesSearch && (statusFilter.value === 'Tümü' || candidate.status === statusFilter.value)
-  }),
-)
+const filters = ['all', 'new', 'screening', 'interview', 'assessment', 'offer', 'hired', 'rejected', 'not_applied']
+
+const statusLabel = (status: string) => {
+  const key = status === 'Not applied' ? 'not_applied' : status
+  return t(`candidates.statuses.${key}`)
+}
+
+function getInitials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('')
+}
+
+function getStatus(candidateId: number) {
+  const candidateApplications = applications.value
+    .filter((application) => application.candidate_id === candidateId)
+    .sort((a, b) => new Date(b.applied_at).getTime() - new Date(a.applied_at).getTime())
+
+  return candidateApplications[0]?.status ?? 'not_applied'
+}
+
+function mapCandidate(candidate: ApiCandidate): CandidateView {
+  const relatedApplications = applications.value
+    .filter((application) => application.candidate_id === candidate.id)
+    .sort((a, b) => new Date(b.applied_at).getTime() - new Date(a.applied_at).getTime())
+
+  const latestApplication = relatedApplications[0]
+  const relatedJob = latestApplication ? jobs.value.find((job) => job.id === latestApplication.job_id) : undefined
+
+  const colors = ['purple', 'blue', 'pink', 'orange', 'green']
+  const color = colors[candidate.id % colors.length]
+
+  return {
+    id: candidate.id,
+    name: candidate.full_name,
+    email: candidate.email,
+    role: relatedJob?.title ?? candidate.headline ?? '—',
+    experience: '—',
+    initials: getInitials(candidate.full_name),
+    color,
+    date: new Date(candidate.created_at).toLocaleDateString(locale.value === 'tr' ? 'tr-TR' : 'en-US'),
+    status: getStatus(candidate.id),
+    phone: candidate.phone ?? '—',
+    location: candidate.location ?? '—',
+  }
+}
+
+async function loadCandidates() {
+  loading.value = true
+  errorMessage.value = ''
+
+  try {
+    const [candidateData, applicationData, jobData] = await Promise.all([
+      api.candidates(),
+      api.applications(),
+      api.jobs(),
+    ])
+
+    applications.value = applicationData
+    jobs.value = jobData
+    candidates.value = candidateData.map(mapCandidate)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('candidates.loadError')
+  } finally {
+    loading.value = false
+  }
+}
+
+const filteredCandidates = computed(() => {
+  return candidates.value.filter((candidate) => {
+    const query = search.value.trim().toLocaleLowerCase()
+    const searchableText = `${candidate.name} ${candidate.role} ${candidate.email}`.toLocaleLowerCase()
+
+    const matchesSearch = searchableText.includes(query)
+    const matchesStatus = statusFilter.value === 'all' || candidate.status === statusFilter.value
+
+    return matchesSearch && matchesStatus
+  })
+})
+
+const newCount = computed(() => candidates.value.filter((candidate) => candidate.status === 'new').length)
+
+const screeningCount = computed(() => candidates.value.filter((candidate) => candidate.status === 'screening').length)
+
+const hiredCount = computed(() => candidates.value.filter((candidate) => candidate.status === 'hired').length)
 
 function statusClass(status: string) {
-  return status
-    .toLocaleLowerCase('tr')
-    .replaceAll('ı', 'i')
-    .replaceAll('ğ', 'g')
-    .replaceAll('ü', 'u')
-    .replaceAll('ş', 's')
-    .replaceAll('ö', 'o')
-    .replaceAll('ç', 'c')
-    .replaceAll(' ', '-')
+  const classes: Record<string, string> = {
+    new: 'new',
+    screening: 'degerlendiriliyor',
+    interview: 'mülakat',
+    assessment: 'assessment',
+    offer: 'teklif',
+    hired: 'hired',
+    rejected: 'olumsuz',
+    not_applied: 'not-applied',
+  }
+
+  return classes[status] ?? 'new'
 }
 
-function addCandidate() {
-  if (!newCandidate.value.name.trim() || !newCandidate.value.email.trim()) return
-  const candidate = store.addCandidate(newCandidate.value)
-  selectedCandidate.value = candidate
-  newCandidate.value = { name: '', role: 'Backend Developer', email: '', experience: '' }
-  showAddModal.value = false
+function clearFilters() {
+  search.value = ''
+  statusFilter.value = 'all'
 }
+
+function openAddModal() {
+  errorMessage.value = ''
+  showAddModal.value = true
+}
+
+async function addCandidate() {
+  if (!newCandidate.value.name.trim() || !newCandidate.value.email.trim()) {
+    return
+  }
+
+  saving.value = true
+  errorMessage.value = ''
+
+  try {
+    await api.createCandidate({
+      full_name: newCandidate.value.name.trim(),
+      email: newCandidate.value.email.trim(),
+      headline: newCandidate.value.role.trim() || undefined,
+    })
+
+    newCandidate.value = {
+      name: '',
+      role: '',
+      email: '',
+      experience: '',
+    }
+
+    showAddModal.value = false
+    await loadCandidates()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('candidates.createError')
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(loadCandidates)
 </script>
 
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">İŞE ALIM YÖNETİMİ</div>
-        <h1>Adaylar</h1>
-        <p class="subtitle">Tüm adaylarınızı tek bir yerden takip edin ve değerlendirin.</p>
+        <div class="eyebrow">{{ t('candidates.eyebrow') }}</div>
+        <h1>{{ t('candidates.title') }}</h1>
+        <p class="subtitle">{{ t('candidates.subtitle') }}</p>
       </div>
       <div class="header-actions">
-        <button class="button button-primary" @click="showAddModal = true">＋ Aday ekle</button>
+        <button class="button button-primary" @click="openAddModal">＋ {{ t('candidates.add') }}</button>
       </div>
     </header>
+
+    <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
 
     <section class="stats">
       <article class="stat-card">
         <span class="stat-icon purple">♙</span>
         <div>
-          <small>Toplam aday</small><strong>{{ candidates.length.toLocaleString('tr-TR') }}</strong
-          ><small class="positive">↑ %12,8 geçen aya göre</small>
+          <small>{{ t('candidates.total') }}</small>
+          <strong>{{ candidates.length.toLocaleString(locale === 'tr' ? 'tr-TR' : 'en-US') }}</strong>
+          <small class="positive">↑ %12,8 {{ locale === 'tr' ? 'geçen aya göre' : 'vs. last month' }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon blue">◷</span>
         <div>
-          <small>Yeni adaylar</small><strong>{{ candidates.filter((c) => c.status === 'Yeni').length }}</strong
-          ><small class="muted">Son 30 gün</small>
+          <small>{{ t('candidates.new') }}</small>
+          <strong>{{ newCount }}</strong>
+          <small class="muted">{{ t('candidates.last30') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon orange">◎</span>
         <div>
-          <small>Değerlendirmede</small><strong>{{ candidates.filter((c) => c.status === 'İncelemede').length }}</strong
-          ><small class="muted">İşlem bekliyor</small>
+          <small>{{ t('candidates.screening') }}</small>
+          <strong>{{ screeningCount }}</strong>
+          <small class="muted">{{ t('candidates.pending') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon green">✓</span>
         <div>
-          <small>İşe alınan</small><strong>{{ candidates.filter((c) => c.status === 'İşe Alındı').length }}</strong
-          ><small class="positive">Bu ay</small>
+          <small>{{ t('candidates.hired') }}</small>
+          <strong>{{ hiredCount }}</strong>
+          <small class="positive">{{ t('candidates.thisMonth') }}</small>
         </div>
       </article>
     </section>
@@ -89,27 +238,26 @@ function addCandidate() {
     <section class="panel">
       <div class="panel-heading">
         <div>
-          <h2>Aday havuzu</h2>
-          <p>{{ filteredCandidates.length }} aday listeleniyor</p>
+          <h2>{{ t('candidates.pool') }}</h2>
+          <p>
+            {{ filteredCandidates.length }}
+            {{ t('candidates.listed') }}
+          </p>
         </div>
-        <button
-          class="button button-light"
-          @click="
-            () => {
-              search = ''
-              statusFilter = 'Tümü'
-            }
-          "
-        >
-          Filtreleri temizle
+        <button class="button button-light" @click="clearFilters">
+          {{ t('candidates.clear') }}
         </button>
       </div>
+
       <div class="toolbar">
         <div class="search-box">
-          <span>⌕</span><input v-model="search" placeholder="İsim, pozisyon veya e-posta ara..." />
+          <span>⌕</span>
+          <input v-model="search" :placeholder="t('candidates.search')" />
         </div>
         <select v-model="statusFilter" class="filter-select">
-          <option v-for="filter in filters" :key="filter">{{ filter }}</option>
+          <option v-for="filter in filters" :key="filter" :value="filter">
+            {{ filter === 'all' ? t('candidates.all') : statusLabel(filter) }}
+          </option>
         </select>
       </div>
 
@@ -117,11 +265,11 @@ function addCandidate() {
         <table>
           <thead>
             <tr>
-              <th>ADAY</th>
-              <th>POZİSYON</th>
-              <th>DENEYİM</th>
-              <th>BAŞVURU TARİHİ</th>
-              <th>DURUM</th>
+              <th>{{ t('candidates.candidate') }}</th>
+              <th>{{ t('candidates.position') }}</th>
+              <th>{{ t('candidates.experience') }}</th>
+              <th>{{ t('candidates.applicationDate') }}</th>
+              <th>{{ t('candidates.status') }}</th>
               <th></th>
             </tr>
           </thead>
@@ -129,10 +277,12 @@ function addCandidate() {
             <tr v-for="candidate in filteredCandidates" :key="candidate.id" @click="selectedCandidate = candidate">
               <td>
                 <div class="person">
-                  <span class="avatar" :class="candidate.color">{{ candidate.initials }}</span>
+                  <span class="avatar" :class="candidate.color">
+                    {{ candidate.initials }}
+                  </span>
                   <div>
-                    <strong>{{ candidate.name }}</strong
-                    ><small>{{ candidate.email }}</small>
+                    <strong>{{ candidate.name }}</strong>
+                    <small>{{ candidate.email }}</small>
                   </div>
                 </div>
               </td>
@@ -140,16 +290,21 @@ function addCandidate() {
               <td>{{ candidate.experience }}</td>
               <td>{{ candidate.date }}</td>
               <td>
-                <span class="status" :class="statusClass(candidate.status)">{{ candidate.status }}</span>
+                <span class="status" :class="statusClass(candidate.status)">
+                  {{ statusLabel(candidate.status) }}
+                </span>
               </td>
               <td>
-                <button class="more" aria-label="Aday detayları" @click.stop="selectedCandidate = candidate">
+                <button class="more" :aria-label="t('candidates.details')" @click.stop="selectedCandidate = candidate">
                   •••
                 </button>
               </td>
             </tr>
-            <tr v-if="filteredCandidates.length === 0">
-              <td colspan="6" class="empty">Aramanızla eşleşen aday bulunamadı.</td>
+            <tr v-if="loading">
+              <td colspan="6" class="empty">{{ t('candidates.loading') }}</td>
+            </tr>
+            <tr v-else-if="filteredCandidates.length === 0">
+              <td colspan="6" class="empty">{{ t('candidates.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -158,91 +313,125 @@ function addCandidate() {
 
     <div v-if="showAddModal" class="modal-backdrop candidate-backdrop" @click.self="showAddModal = false">
       <form class="modal candidate-modal" @submit.prevent="addCandidate">
-        <button type="button" class="modal-close" aria-label="Kapat" @click="showAddModal = false">×</button>
+        <button type="button" class="modal-close" :aria-label="t('candidates.close')" @click="showAddModal = false">
+          ×
+        </button>
 
         <div class="candidate-modal-heading">
           <div class="candidate-modal-icon">＋</div>
           <div>
-            <div class="eyebrow">ADAY YÖNETİMİ</div>
-            <h2>Yeni aday ekle</h2>
-            <p>Adayın bilgilerini girerek işe alım havuzuna ekleyin.</p>
+            <div class="eyebrow">{{ t('candidates.management') }}</div>
+            <h2>{{ t('candidates.newCandidate') }}</h2>
+            <p>{{ t('candidates.modalDescription') }}</p>
           </div>
         </div>
 
         <div class="candidate-form-section">
-          <h3>Kişisel ve iletişim bilgileri</h3>
+          <h3>{{ t('candidates.personalInfo') }}</h3>
           <div class="candidate-form-grid">
             <label class="candidate-field candidate-field-full">
-              <span>Ad soyad <b>*</b></span>
-              <input v-model.trim="newCandidate.name" required placeholder="Örn. Ayşe Yılmaz" autocomplete="name" />
+              <span>{{ t('candidates.fullName') }} <b>*</b></span>
+              <input
+                v-model.trim="newCandidate.name"
+                required
+                :placeholder="t('candidates.namePlaceholder')"
+                autocomplete="name"
+              />
             </label>
 
             <label class="candidate-field candidate-field-full">
-              <span>E-posta adresi <b>*</b></span>
+              <span>{{ t('candidates.email') }} <b>*</b></span>
               <input
                 v-model.trim="newCandidate.email"
                 required
                 type="email"
-                placeholder="ornek@email.com"
+                placeholder="name@example.com"
                 autocomplete="email"
               />
             </label>
 
             <label class="candidate-field">
-              <span>Başvurulan pozisyon</span>
+              <span>{{ t('candidates.appliedPosition') }}</span>
               <select v-model="newCandidate.role">
-                <option>Backend Developer</option>
-                <option>Frontend Developer</option>
-                <option>Senior Frontend Developer</option>
-                <option>UI/UX Designer</option>
-                <option>Product Manager</option>
-                <option>Data Analyst</option>
-                <option>DevOps Engineer</option>
+                <option value="">{{ t('candidates.all') }}</option>
+                <option value="Backend Developer">{{ t('candidates.positions.backend') }}</option>
+                <option value="Frontend Developer">{{ t('candidates.positions.frontend') }}</option>
+                <option value="Senior Frontend Developer">{{ t('candidates.positions.seniorFrontend') }}</option>
+                <option value="UI/UX Designer">{{ t('candidates.positions.designer') }}</option>
+                <option value="Product Manager">{{ t('candidates.positions.product') }}</option>
+                <option value="Data Analyst">{{ t('candidates.positions.data') }}</option>
+                <option value="DevOps Engineer">{{ t('candidates.positions.devops') }}</option>
               </select>
             </label>
 
             <label class="candidate-field">
-              <span>Deneyim süresi</span>
-              <input v-model.trim="newCandidate.experience" placeholder="Örn. 3 yıl" />
+              <span>{{ t('candidates.experienceDuration') }}</span>
+              <input v-model.trim="newCandidate.experience" :placeholder="t('candidates.experiencePlaceholder')" />
             </label>
           </div>
         </div>
 
         <div class="candidate-form-note">
           <span>ⓘ</span>
-          <p>Aday kaydedildikten sonra aday havuzunda görüntülenebilir.</p>
+          <p>{{ t('candidates.note') }}</p>
         </div>
 
+        <div v-if="errorMessage" class="error-message">{{ errorMessage }}</div>
+
         <div class="candidate-modal-actions">
-          <button type="button" class="button button-light" @click="showAddModal = false">Vazgeç</button>
-          <button type="submit" class="button button-primary">Adayı kaydet <span>→</span></button>
+          <button type="button" class="button button-light" @click="showAddModal = false">
+            {{ t('candidates.cancel') }}
+          </button>
+          <button type="submit" class="button button-primary" :disabled="saving">
+            {{ saving ? t('candidates.loading') : t('candidates.save') }}
+            <span>→</span>
+          </button>
         </div>
       </form>
     </div>
 
     <div v-if="selectedCandidate" class="modal-backdrop" @click.self="selectedCandidate = null">
       <section class="modal">
-        <button class="modal-close" @click="selectedCandidate = null">×</button>
-        <div class="eyebrow">ADAY DETAYI</div>
+        <button class="modal-close" :aria-label="t('candidates.close')" @click="selectedCandidate = null">×</button>
+        <div class="eyebrow">{{ t('candidates.detail') }}</div>
         <h2>{{ selectedCandidate.name }}</h2>
         <p class="subtitle">{{ selectedCandidate.role }}</p>
+
         <div class="detail-row">
-          <span>E-posta</span><strong>{{ selectedCandidate.email }}</strong>
+          <span>{{ t('candidates.email') }}</span>
+          <strong>{{ selectedCandidate.email }}</strong>
         </div>
         <div class="detail-row">
-          <span>Deneyim</span><strong>{{ selectedCandidate.experience }}</strong>
+          <span>{{ t('candidates.experience') }}</span>
+          <strong>{{ selectedCandidate.experience }}</strong>
         </div>
         <div class="detail-row">
-          <span>Başvuru tarihi</span><strong>{{ selectedCandidate.date }}</strong>
+          <span>{{ t('candidates.date') }}</span>
+          <strong>{{ selectedCandidate.date }}</strong>
         </div>
         <div class="detail-row">
-          <span>Durum</span><strong>{{ selectedCandidate.status }}</strong>
+          <span>{{ t('candidates.status') }}</span>
+          <strong>{{ statusLabel(selectedCandidate.status) }}</strong>
         </div>
-        <button class="button button-primary full" @click="selectedCandidate = null">Kapat</button>
+        <div class="detail-row">
+          <span>{{ locale === 'tr' ? 'Telefon' : 'Phone' }}</span>
+          <strong>{{ selectedCandidate.phone }}</strong>
+        </div>
+        <div class="detail-row">
+          <span>{{ locale === 'tr' ? 'Konum' : 'Location' }}</span>
+          <strong>{{ selectedCandidate.location }}</strong>
+        </div>
+
+        <button class="button button-primary full" @click="selectedCandidate = null">
+          {{ t('candidates.close') }}
+        </button>
       </section>
     </div>
   </main>
 </template>
+
+''' path.write_text(new_content + content[style_start:], encoding="utf-8") print("CandidatesPage.vue güncellendi. Mevcut
+style scoped bölümü korundu.") PYs
 
 <style scoped>
 .page {

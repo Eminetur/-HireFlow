@@ -1,30 +1,61 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useHireFlowStore, type Interview } from '../../stores/hireflow'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { api, type Application, type Candidate, type Job, type Interview } from '../../services/hireflow'
 
-const store = useHireFlowStore()
+type InterviewStatus = 'scheduled' | 'completed' | 'cancelled' | 'no_show'
+
+interface InterviewCard {
+  id: number
+  applicationId: number
+  candidate: string
+  candidateId: number
+  initials: string
+  position: string
+  date: string
+  time: string
+  duration: string
+  type: string
+  interviewer: string
+  status: string
+  statusCode: InterviewStatus
+}
+
+const { t, locale } = useI18n()
+const dateLocale = computed(() => (locale.value === 'tr' ? 'tr-TR' : 'en-GB'))
+
 const today = new Date()
 const selectedDate = ref(new Date(today.getFullYear(), today.getMonth(), today.getDate()))
 const weekOffset = ref(0)
 const showModal = ref(false)
-const selectedInterview = ref<Interview | null>(null)
-const interviews = computed(() => store.interviews)
-const candidates = computed(() => store.candidates)
+const selectedInterview = ref<InterviewCard | null>(null)
+
+const interviews = ref<InterviewCard[]>([])
+const applications = ref<Application[]>([])
+const candidates = ref<Candidate[]>([])
+const jobs = ref<Job[]>([])
+
+const loading = ref(false)
+const saving = ref(false)
+const errorMessage = ref('')
 
 const form = ref({
-  candidateId: null as number | null,
+  applicationId: null as number | null,
   date: '',
   time: '10:00',
   duration: '45 dk',
-  type: 'Teknik mülakat',
-  interviewer: '',
+  type: 'technical',
 })
 
-const selectedCandidate = computed(
-  () => candidates.value.find((candidate) => candidate.id === form.value.candidateId) ?? null,
+const selectedApplication = computed(
+  () => applications.value.find((item) => item.id === form.value.applicationId) ?? null,
 )
 
-const weekdays = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz']
+const weekdays = computed(() =>
+  locale.value === 'tr'
+    ? ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz']
+    : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+)
 
 function dateKey(date: Date) {
   const year = date.getFullYear()
@@ -40,18 +71,57 @@ function mondayOf(date: Date) {
   return result
 }
 
+function initialsOf(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toLocaleUpperCase('tr-TR'))
+    .join('')
+}
+
+function formatDuration(minutes: number) {
+  return t('interviews.durationMinutes', { count: minutes })
+}
+
+function mapInterview(item: Interview): InterviewCard {
+  const date = new Date(item.scheduled_at)
+  const application = applications.value.find((entry) => entry.id === item.application_id)
+  const candidate = candidates.value.find((entry) => entry.id === application?.candidate_id)
+  const job = jobs.value.find((entry) => entry.id === application?.job_id)
+
+  return {
+    id: item.id,
+    applicationId: item.application_id,
+    candidate: candidate?.full_name ?? t('interviews.candidateFallback', { id: application?.candidate_id ?? '?' }),
+    candidateId: application?.candidate_id ?? 0,
+    initials: initialsOf(candidate?.full_name ?? t('interviews.candidate')),
+    position: job?.title ?? t('interviews.positionFallback'),
+    date: dateKey(date),
+    time: date.toLocaleTimeString(dateLocale.value, { hour: '2-digit', minute: '2-digit', hour12: false }),
+    duration: formatDuration(item.duration_minutes),
+    type: item.interview_type,
+    interviewer: item.interviewer_id ? t('interviews.assignedInterviewer') : t('interviews.unassignedInterviewer'),
+    status: t(`interviews.status.${item.status}`),
+    statusCode: item.status as InterviewStatus,
+  }
+}
+
 const weekDays = computed(() => {
   const monday = mondayOf(selectedDate.value)
   monday.setDate(monday.getDate() + weekOffset.value * 7)
-  return weekdays.map((label, index) => {
+
+  return weekdays.value.map((label, index) => {
     const date = new Date(monday)
     date.setDate(monday.getDate() + index)
+
     return {
       label,
       date,
       key: dateKey(date),
       number: date.getDate(),
-      interviews: interviews.value.filter((item) => item.date === dateKey(date) && item.status !== 'İptal').length,
+      interviews: interviews.value.filter((item) => item.date === dateKey(date) && item.statusCode !== 'cancelled')
+        .length,
     }
   })
 })
@@ -60,7 +130,12 @@ const weekLabel = computed(() => {
   const days = weekDays.value
   const first = days[0].date
   const last = days[6].date
-  const monthYear = (date: Date) => date.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })
+  const monthYear = (date: Date) =>
+    date.toLocaleDateString(dateLocale.value, {
+      month: 'long',
+      year: 'numeric',
+    })
+
   return monthYear(first) === monthYear(last)
     ? `${first.getDate()} – ${last.getDate()} ${monthYear(last)}`
     : `${first.getDate()} ${monthYear(first)} – ${last.getDate()} ${monthYear(last)}`
@@ -70,96 +145,164 @@ const selectedDateKey = computed(() => dateKey(selectedDate.value))
 
 const dayInterviews = computed(() =>
   interviews.value
-    .filter((item) => item.date === selectedDateKey.value && item.status !== 'İptal')
+    .filter((item) => item.date === selectedDateKey.value && item.statusCode !== 'cancelled')
     .sort((a, b) => a.time.localeCompare(b.time)),
 )
 
 const upcoming = computed(() =>
   interviews.value
-    .filter((item) => item.status === 'Planlandı' && item.date >= dateKey(today))
+    .filter((item) => item.statusCode === 'scheduled' && item.date >= dateKey(today))
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
     .slice(0, 4),
 )
 
+const todayCount = computed(
+  () => interviews.value.filter((item) => item.date === dateKey(today) && item.statusCode === 'scheduled').length,
+)
+
+const completedCount = computed(() => interviews.value.filter((item) => item.statusCode === 'completed').length)
+
 function formatLongDate(date: Date) {
-  return date.toLocaleDateString('tr-TR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  return date.toLocaleDateString(dateLocale.value, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
 }
 
-function addInterview() {
-  const candidate = selectedCandidate.value
+async function loadData() {
+  loading.value = true
+  errorMessage.value = ''
 
-  if (!candidate || !form.value.date || !form.value.interviewer.trim()) return
+  try {
+    const [applicationData, candidateData, jobData, interviewData] = await Promise.all([
+      api.applications(),
+      api.candidates(),
+      api.jobs(),
+      api.interviews(),
+    ])
 
-  store.addInterview({
-    candidateId: candidate.id,
-    candidate: candidate.name,
-    initials: candidate.initials,
-    position: candidate.position,
-    date: form.value.date,
-    time: form.value.time,
-    duration: form.value.duration,
-    type: form.value.type,
-    interviewer: form.value.interviewer.trim(),
-  })
+    applications.value = applicationData
+    candidates.value = candidateData
+    jobs.value = jobData
+    interviews.value = interviewData.map(mapInterview)
 
-  selectedDate.value = new Date(`${form.value.date}T12:00:00`)
-  weekOffset.value = 0
+    if (selectedInterview.value) {
+      selectedInterview.value = interviews.value.find((item) => item.id === selectedInterview.value?.id) ?? null
+    }
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('interviews.loadError')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreateModal() {
+  errorMessage.value = ''
   form.value = {
-    candidateId: null,
-    date: '',
+    applicationId: null,
+    date: selectedDateKey.value,
     time: '10:00',
     duration: '45 dk',
-    type: 'Teknik mülakat',
-    interviewer: '',
+    type: 'technical',
   }
-  showModal.value = false
+  showModal.value = true
 }
 
-function cancelInterview(id: number) {
-  store.cancelInterview(id)
-  selectedInterview.value = null
+async function addInterview() {
+  const applicationId = form.value.applicationId
+
+  if (!applicationId || !form.value.date || !form.value.time) {
+    errorMessage.value = t('interviews.validationError')
+    return
+  }
+
+  saving.value = true
+  errorMessage.value = ''
+
+  try {
+    const scheduledAt = new Date(`${form.value.date}T${form.value.time}:00`)
+
+    await api.createInterview({
+      application_id: applicationId,
+      scheduled_at: scheduledAt.toISOString(),
+      duration_minutes: Number.parseInt(form.value.duration, 10),
+      interview_type: form.value.type,
+    })
+
+    selectedDate.value = new Date(`${form.value.date}T12:00:00`)
+    weekOffset.value = 0
+    showModal.value = false
+
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('interviews.createError')
+  } finally {
+    saving.value = false
+  }
 }
+
+async function cancelInterview(id: number) {
+  errorMessage.value = ''
+
+  try {
+    await api.updateInterview(id, { status: 'cancelled' })
+    selectedInterview.value = null
+    await loadData()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : t('interviews.cancelError')
+  }
+}
+
+onMounted(loadData)
 </script>
 
 <template>
   <main class="page">
     <header class="page-header">
       <div>
-        <div class="eyebrow">İŞE ALIM SÜRECİ</div>
-        <h1>Mülakat Takvimi</h1>
-        <p class="subtitle">Görüşmeleri planlayın, takip edin ve ekibinizin takvimini yönetin.</p>
+        <div class="eyebrow">{{ t('interviews.eyebrow') }}</div>
+        <h1>{{ t('interviews.title') }}</h1>
+        <p class="subtitle">{{ t('interviews.subtitle') }}</p>
       </div>
-      <button class="button button-primary" @click="showModal = true">＋ Mülakat planla</button>
+      <button class="button button-primary" @click="openCreateModal">{{ t('interviews.planInterview') }}</button>
     </header>
+
+    <p v-if="errorMessage" class="error-message">{{ errorMessage }}</p>
+    <p v-if="loading" class="loading-message">{{ t('interviews.loading') }}</p>
 
     <section class="stats">
       <article class="stat-card">
         <span class="stat-icon purple">▦</span>
         <div>
-          <small>Toplam mülakat</small><strong>{{ interviews.filter((i) => i.status !== 'İptal').length }}</strong
-          ><small>Planlanan görüşmeler</small>
+          <small>{{ t('interviews.total') }}</small
+          ><strong>{{ interviews.filter((i) => i.statusCode !== 'cancelled').length }}</strong
+          ><small>{{ t('interviews.plannedMeetings') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon blue">◷</span>
         <div>
-          <small>Bugünkü görüşmeler</small
-          ><strong>{{ interviews.filter((i) => i.date === dateKey(today) && i.status === 'Planlandı').length }}</strong
-          ><small>Bugün</small>
+          <small>{{ t('interviews.todayMeetings') }}</small
+          ><strong>{{ todayCount }}</strong
+          ><small>{{ t('interviews.today') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon orange">◎</span>
         <div>
-          <small>Yaklaşan görüşmeler</small><strong>{{ upcoming.length }}</strong
-          ><small>Takip edilecek</small>
+          <small>{{ t('interviews.upcoming') }}</small
+          ><strong>{{ upcoming.length }}</strong
+          ><small>{{ t('interviews.toFollow') }}</small>
         </div>
       </article>
       <article class="stat-card">
         <span class="stat-icon green">✓</span>
         <div>
-          <small>Tamamlanan</small><strong>{{ interviews.filter((i) => i.status === 'Tamamlandı').length }}</strong
-          ><small>Sonuçlandırılan</small>
+          <small>{{ t('interviews.completed') }}</small
+          ><strong>{{ completedCount }}</strong
+          ><small>{{ t('interviews.finalized') }}</small>
         </div>
       </article>
     </section>
@@ -168,7 +311,7 @@ function cancelInterview(id: number) {
       <section class="panel calendar-panel">
         <div class="panel-heading">
           <div>
-            <h2>Haftalık takvim</h2>
+            <h2>{{ t('interviews.weeklyCalendar') }}</h2>
             <p>{{ weekLabel }}</p>
           </div>
           <div class="calendar-actions">
@@ -182,7 +325,7 @@ function cancelInterview(id: number) {
                 }
               "
             >
-              Bugün
+              {{ t('interviews.today') }}
             </button>
             <button class="icon-button" @click="weekOffset++">›</button>
           </div>
@@ -198,7 +341,7 @@ function cancelInterview(id: number) {
           >
             <span>{{ day.label }}</span>
             <strong>{{ day.number }}</strong>
-            <i v-if="day.interviews > 0">{{ day.interviews }} görüşme</i>
+            <i v-if="day.interviews > 0">{{ day.interviews }} {{ t('interviews.meetingUnit') }}</i>
             <i v-else class="no-meeting">—</i>
           </button>
         </div>
@@ -206,7 +349,7 @@ function cancelInterview(id: number) {
         <div class="day-heading">
           <div>
             <h3>{{ formatLongDate(selectedDate) }}</h3>
-            <p>{{ dayInterviews.length }} planlanmış görüşme</p>
+            <p>{{ t('interviews.plannedCount', { count: dayInterviews.length }) }}</p>
           </div>
           <button
             class="button button-light"
@@ -217,7 +360,7 @@ function cancelInterview(id: number) {
               }
             "
           >
-            ＋ Ekle
+            {{ t('interviews.add') }}
           </button>
         </div>
 
@@ -233,15 +376,15 @@ function cancelInterview(id: number) {
               <p>{{ item.position }}</p>
               <div class="meeting-bottom">
                 <span>◷ {{ item.duration }}</span
-                ><span>Görüşmeci: {{ item.interviewer }}</span>
+                ><span>{{ t('interviews.interviewer') }}: {{ item.interviewer }}</span>
               </div>
             </div>
           </article>
         </div>
         <div v-else class="empty-day">
           <span>▦</span>
-          <strong>Bu gün için mülakat yok</strong>
-          <p>Yeni bir görüşme planlayarak takviminizi doldurun.</p>
+          <strong>{{ t('interviews.noMeetingsToday') }}</strong>
+          <p>{{ t('interviews.emptyDayHint') }}</p>
           <button
             class="button button-primary"
             @click="
@@ -251,7 +394,7 @@ function cancelInterview(id: number) {
               }
             "
           >
-            Mülakat planla
+            {{ t('interviews.planInterview') }}
           </button>
         </div>
       </section>
@@ -259,15 +402,15 @@ function cancelInterview(id: number) {
       <aside class="panel upcoming-panel">
         <div class="panel-heading">
           <div>
-            <h2>Yaklaşan mülakatlar</h2>
-            <p>Sıradaki görüşmeler</p>
+            <h2>{{ t('interviews.upcomingTitle') }}</h2>
+            <p>{{ t('interviews.nextMeetings') }}</p>
           </div>
           <span class="upcoming-count">{{ upcoming.length }}</span>
         </div>
         <article v-for="item in upcoming" :key="item.id" class="upcoming-item" @click="selectedInterview = item">
           <div class="upcoming-date">
             <strong>{{ new Date(`${item.date}T12:00:00`).getDate() }}</strong>
-            <span>{{ new Date(`${item.date}T12:00:00`).toLocaleDateString('tr-TR', { month: 'short' }) }}</span>
+            <span>{{ new Date(`${item.date}T12:00:00`).toLocaleDateString(dateLocale, { month: 'short' }) }}</span>
           </div>
           <div class="upcoming-info">
             <strong>{{ item.candidate }}</strong>
@@ -275,7 +418,7 @@ function cancelInterview(id: number) {
             <small>{{ item.time }} · {{ item.duration }}</small>
           </div>
         </article>
-        <div v-if="upcoming.length === 0" class="empty-upcoming">Yaklaşan mülakat bulunmuyor.</div>
+        <div v-if="upcoming.length === 0" class="empty-upcoming">{{ t('interviews.noUpcoming') }}</div>
         <button
           class="all-button"
           @click="
@@ -285,7 +428,7 @@ function cancelInterview(id: number) {
             }
           "
         >
-          Bu haftaya dön →
+          {{ t('interviews.backToWeek') }} →
         </button>
       </aside>
     </div>
@@ -293,32 +436,37 @@ function cancelInterview(id: number) {
     <div v-if="selectedInterview" class="modal-backdrop" @click.self="selectedInterview = null">
       <section class="modal">
         <button class="modal-close" @click="selectedInterview = null">×</button>
-        <div class="eyebrow">MÜLAKAT DETAYI</div>
+        <div class="eyebrow">{{ t('interviews.details') }}</div>
         <h2>{{ selectedInterview.candidate }}</h2>
         <p class="subtitle">{{ selectedInterview.position }}</p>
         <div class="detail-row">
-          <span>Tarih</span><strong>{{ selectedInterview.date }}</strong>
+          <span>{{ t('interviews.date') }}</span
+          ><strong>{{ selectedInterview.date }}</strong>
         </div>
         <div class="detail-row">
-          <span>Saat</span><strong>{{ selectedInterview.time }}</strong>
+          <span>{{ t('interviews.time') }}</span
+          ><strong>{{ selectedInterview.time }}</strong>
         </div>
         <div class="detail-row">
-          <span>Süre</span><strong>{{ selectedInterview.duration }}</strong>
+          <span>{{ t('interviews.duration') }}</span
+          ><strong>{{ selectedInterview.duration }}</strong>
         </div>
         <div class="detail-row">
-          <span>Görüşme türü</span><strong>{{ selectedInterview.type }}</strong>
+          <span>{{ t('interviews.interviewType') }}</span
+          ><strong>{{ selectedInterview.type }}</strong>
         </div>
         <div class="detail-row">
-          <span>Görüşmeci</span><strong>{{ selectedInterview.interviewer }}</strong>
+          <span>{{ t('interviews.interviewer') }}</span
+          ><strong>{{ selectedInterview.interviewer }}</strong>
         </div>
         <div class="modal-actions">
-          <button class="button button-light" @click="selectedInterview = null">Kapat</button>
+          <button class="button button-light" @click="selectedInterview = null">{{ t('interviews.close') }}</button>
           <button
-            v-if="selectedInterview.status === 'Planlandı'"
+            v-if="selectedInterview.statusCode === 'scheduled'"
             class="button button-danger"
             @click="cancelInterview(selectedInterview.id)"
           >
-            Mülakatı iptal et
+            {{ t('interviews.cancelInterview') }}
           </button>
         </div>
       </section>
@@ -327,48 +475,61 @@ function cancelInterview(id: number) {
     <div v-if="showModal" class="modal-backdrop" @click.self="showModal = false">
       <form class="modal" @submit.prevent="addInterview">
         <button type="button" class="modal-close" @click="showModal = false">×</button>
-        <div class="eyebrow">YENİ GÖRÜŞME</div>
-        <h2>Mülakat planla</h2>
-        <p class="subtitle">Aday ve görüşme bilgilerini doldurun.</p>
+        <div class="eyebrow">{{ t('interviews.newInterview') }}</div>
+        <h2>{{ t('interviews.planInterview') }}</h2>
+        <p class="subtitle">{{ t('interviews.formSubtitle') }}</p>
         <label
-          >Aday seç
-          <select v-model.number="form.candidateId" required>
-            <option :value="null" disabled>Aday seçin</option>
-            <option v-for="candidate in candidates" :key="candidate.id" :value="candidate.id">
-              {{ candidate.name }} — {{ candidate.email }}
+          >{{ t('interviews.selectCandidate') }}
+          <select v-model.number="form.applicationId" required>
+            <option :value="null" disabled>{{ t('interviews.selectApplication') }}</option>
+            <option v-for="application in applications" :key="application.id" :value="application.id">
+              {{
+                candidates.find((candidate) => candidate.id === application.candidate_id)?.full_name ??
+                t('interviews.candidate')
+              }}
+              — {{ jobs.find((job) => job.id === application.job_id)?.title ?? t('interviews.position') }}
             </option>
           </select>
         </label>
         <label
-          >Pozisyon
-          <input :value="selectedCandidate?.position ?? ''" readonly placeholder="Önce aday seçin" />
+          >{{ t('interviews.position') }}
+          <input
+            :value="jobs.find((job) => job.id === selectedApplication?.job_id)?.title ?? ''"
+            readonly
+            :placeholder="t('interviews.selectApplicationFirst')"
+          />
         </label>
         <div class="form-row">
-          <label>Tarih<input v-model="form.date" type="date" required /></label>
-          <label>Saat<input v-model="form.time" type="time" required /></label>
+          <label>{{ t('interviews.date') }}<input v-model="form.date" type="date" required /></label>
+          <label>{{ t('interviews.time') }}<input v-model="form.time" type="time" required /></label>
         </div>
         <div class="form-row">
           <label
-            >Süre<select v-model="form.duration">
-              <option>30 dk</option>
-              <option>45 dk</option>
-              <option>60 dk</option>
-              <option>90 dk</option>
+            >{{ t('interviews.duration')
+            }}<select v-model="form.duration">
+              <option value="30 dk">{{ t('interviews.durationMinutes', { count: 30 }) }}</option>
+              <option value="45 dk">{{ t('interviews.durationMinutes', { count: 45 }) }}</option>
+              <option value="60 dk">{{ t('interviews.durationMinutes', { count: 60 }) }}</option>
+              <option value="90 dk">{{ t('interviews.durationMinutes', { count: 90 }) }}</option>
             </select></label
           >
           <label
-            >Görüşme türü<select v-model="form.type">
-              <option>Teknik mülakat</option>
-              <option>İK görüşmesi</option>
-              <option>Portfolyo görüşmesi</option>
-              <option>Yönetici görüşmesi</option>
+            >{{ t('interviews.interviewType')
+            }}<select v-model="form.type">
+              <option value="technical">{{ t('interviews.types.technical') }}</option>
+              <option value="hr">{{ t('interviews.types.hr') }}</option>
+              <option value="portfolio">{{ t('interviews.types.portfolio') }}</option>
+              <option value="manager">{{ t('interviews.types.manager') }}</option>
             </select></label
           >
         </div>
-        <label>Görüşmeci<input v-model="form.interviewer" required placeholder="Görüşmeci adı" /></label>
+
         <div class="modal-actions">
-          <button type="button" class="button button-light" @click="showModal = false">Vazgeç</button
-          ><button type="submit" class="button button-primary">Mülakatı kaydet</button>
+          <button type="button" class="button button-light" @click="showModal = false">
+            {{ t('interviews.discard') }}</button
+          ><button type="submit" class="button button-primary" :disabled="saving">
+            {{ saving ? t('interviews.saving') : t('interviews.saveInterview') }}
+          </button>
         </div>
       </form>
     </div>
@@ -376,6 +537,25 @@ function cancelInterview(id: number) {
 </template>
 
 <style scoped>
+.error-message {
+  color: #d34b4b;
+  background: #fff0f0;
+  border: 1px solid #ffd4d4;
+  border-radius: 8px;
+  padding: 10px 13px;
+  margin: 0 0 14px;
+  font-size: 12px;
+}
+.loading-message {
+  color: var(--va-text-secondary);
+  font-size: 12px;
+  margin: 8px 0;
+}
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .page {
   padding: 8px 4px 32px;
   color: var(--va-text-primary);

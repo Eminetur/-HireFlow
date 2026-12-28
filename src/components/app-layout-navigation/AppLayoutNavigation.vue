@@ -1,7 +1,7 @@
 <template>
-  <div class="flex items-center gap-3 min-h-10">
+  <div class="flex min-h-10 items-center gap-3">
     <VaIconMenuCollapsed
-      class="cursor-pointer shrink-0"
+      class="shrink-0 cursor-pointer"
       :class="{ 'x-flip': !isSidebarMinimized }"
       :color="collapseIconColor"
       @click="isSidebarMinimized = !isSidebarMinimized"
@@ -16,6 +16,7 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useColors } from 'vuestic-ui'
+import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import VaIconMenuCollapsed from '../icons/VaIconMenuCollapsed.vue'
 import { useGlobalStore } from '../../stores/global-store'
@@ -23,20 +24,13 @@ import { useGlobalStore } from '../../stores/global-store'
 const { isSidebarMinimized } = storeToRefs(useGlobalStore())
 const route = useRoute()
 const { getColor } = useColors()
+const { t } = useI18n()
 
 const collapseIconColor = computed(() => getColor('secondary'))
 
 const pageTitle = computed(() => {
-  if (typeof route.meta.title === 'string') return route.meta.title
-
-  const titles: Record<string, string> = {
-    dashboard: 'Genel Bakış',
-    profile: 'Profilim',
-    about: 'HireFlow Hakkında',
-    settings: 'Ayarlar',
-  }
-
-  return titles[String(route.name)] || 'HireFlow'
+  const title = route.meta.title
+  return typeof title === 'string' ? t(title) : 'HireFlow'
 })
 </script>
 
